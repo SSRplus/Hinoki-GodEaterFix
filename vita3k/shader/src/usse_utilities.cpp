@@ -1317,11 +1317,16 @@ spv::Id unpack(spv::Builder &b, SpirvUtilFunctions &utils, const FeatureState &f
 }
 
 void store(spv::Builder &b, const SpirvShaderParameters &params, SpirvUtilFunctions &utils, const FeatureState &features, Operand dest,
-    spv::Id source, std::uint8_t dest_mask, int off) {
+    spv::Id source, std::uint8_t dest_mask, int off, bool raw_f16_lanes) {
     if (source == spv::NoResult) {
         LOG_WARN("Source invalid");
         return;
     }
+
+    // A half-float move copies the 16-bit lanes as they are: through a float conversion a lane holding anything but
+    // a number a half can name again (a NaN or infinity encoding, a denormal) would not come out as it went in
+    if (raw_f16_lanes)
+        dest.type = DataType::UINT16;
 
     // Check for INDEX bank. INDEX bank are optimized to store an integer
     if (dest.bank == RegisterBank::INDEX || dest.bank == RegisterBank::PREDICATE) {
@@ -1418,8 +1423,19 @@ void store(spv::Builder &b, const SpirvShaderParameters &params, SpirvUtilFuncti
         spv::Id vec_comp_type = utils::unwrap_type(b, b.getTypeId(source));
         int source_value_taken_count = 0;
 
+        // The words after the last written lane are not part of this store. For halves that matters: they hold
+        // whatever the program keeps there, bytes packed by a VPCK or half-float NaN encodings, and converting
+        // them to floats and back would not give the same bits.
+        int last_swizz_on = 4;
+        if (dest.type == DataType::F16 || raw_f16_lanes) {
+            if (!dest_mask)
+                return;
+            while (!(dest_mask & (1 << (last_swizz_on - 1))))
+                last_swizz_on--;
+        }
+
         // We need to pack source
-        for (auto i = 0; i < 4 - nearest_swizz_on; i += num_comp_in_float) {
+        for (auto i = 0; i < last_swizz_on - nearest_swizz_on; i += num_comp_in_float) {
             // Shuffle to get the type out
             std::vector<spv::Id> ops;
             for (auto j = 0; j < num_comp_in_float; j++) {
@@ -1429,6 +1445,9 @@ void store(spv::Builder &b, const SpirvShaderParameters &params, SpirvUtilFuncti
                     } else {
                         ops.push_back(b.createOp(spv::OpVectorExtractDynamic, vec_comp_type, { source, b.makeIntConstant(std::min(source_value_taken_count++, static_cast<int>(total_comp_source) - 1)) }));
                     }
+                } else if (dest.type == DataType::F16) {
+                    // the half that is not written is taken from the old word below, bit for bit
+                    ops.push_back(b.makeFloatConstant(0.0f));
                 } else {
                     if (elem == spv::NoResult) {
                         // Replace it
@@ -1447,6 +1466,26 @@ void store(spv::Builder &b, const SpirvShaderParameters &params, SpirvUtilFuncti
             spv::Id result_type = utils::make_vector_or_scalar_type(b, vec_comp_type, static_cast<int>(ops.size()));
             spv::Id result = ops.size() == 1 ? ops[0] : b.createCompositeConstruct(result_type, ops);
             result = pack_one(b, utils, features, result, dest.type);
+
+            if (dest.type == DataType::F16) {
+                const uint32_t lanes = (dest_mask >> (nearest_swizz_on + i)) & 3;
+                if (lanes != 3) {
+                    // Only one half of this word is written, the other keeps its old bits as they are. The old
+                    // half may not be a number at all: God Eater 2 keeps bytes packed by a VPCK next to its
+                    // halves, and a half whose top byte is 0xfc or more reads as a NaN or an infinity, which
+                    // a conversion to float and back would replace (skin lost its blue and, where the green was
+                    // above 251, its red).
+                    const uint32_t mask = (lanes == 1) ? 0xFFFFu : 0xFFFF0000u;
+                    const int word_offset = insert_offset + (nearest_swizz_on + i) / num_comp_in_float;
+                    const spv::Id word_ptr = b.createOp(spv::OpAccessChain, comp_type, { bank_base, b.makeIntConstant(word_offset >> 2) });
+                    const spv::Id old_word = b.createOp(spv::OpVectorExtractDynamic, type_f32, { b.createLoad(word_ptr, spv::NoPrecision), b.makeIntConstant(word_offset % 4) });
+
+                    const spv::Id type_u32 = b.makeUintType(32);
+                    const spv::Id kept = b.createBinOp(spv::OpBitwiseAnd, type_u32, b.createUnaryOp(spv::OpBitcast, type_u32, old_word), b.makeUintConstant(~mask));
+                    const spv::Id written = b.createBinOp(spv::OpBitwiseAnd, type_u32, b.createUnaryOp(spv::OpBitcast, type_u32, result), b.makeUintConstant(mask));
+                    result = b.createUnaryOp(spv::OpBitcast, type_f32, b.createBinOp(spv::OpBitwiseOr, type_u32, kept, written));
+                }
+            }
 
             composites.push_back(result);
 
