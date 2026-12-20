@@ -213,6 +213,9 @@ private:
     void store(Operand dest, spv::Id source, std::uint8_t dest_mask = 0xFF, int shift_offset = 0);
     spv::Id swizzle_to_spv_comp(spv::Id composite, spv::Id type, SwizzleChannel swizzle);
 
+    // set while a half-float move stores its words: the move copies bits, it does not convert them
+    bool m_store_raw_f16_lanes{ false };
+
     // TODO: Separate file for translator helpers?
     static size_t dest_mask_to_comp_count(Imm4 dest_mask);
 
