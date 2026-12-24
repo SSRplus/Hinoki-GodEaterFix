@@ -148,7 +148,7 @@ struct SetupGuideView: View {
         case .welcome:
             HinokiMark().frame(width: 84, height: 84)
             Text("Welcome to Hinoki").font(.largeTitle.weight(.bold))
-            Text("Hinoki plays PS Vita and Nintendo 3DS games. This takes a minute: a few things need setting up once, then you're playing.")
+            Text("Hinoki plays PS Vita, Nintendo 3DS and Nintendo Switch games. This takes a minute: a few things need setting up once, then you're playing.")
                 .foregroundStyle(.secondary)
             point("bolt.fill", "JIT", "makes games run at full speed")
             point("cpu", "PS Vita firmware", "the system files most Vita games need")

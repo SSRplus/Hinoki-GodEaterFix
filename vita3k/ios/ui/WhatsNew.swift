@@ -33,7 +33,7 @@ enum WhatsNew {
     static let highlights: [String: [Item]] = [
         "3.0": [
             Item(symbol: "gamecontroller.fill", title: "Nintendo Switch games",
-                 detail: "Experimental: play your own Nintendo Switch games in Hinoki, with the HOME Menu, mods, frame generation and MetalFX. It needs an iPhone XS, XR or newer, and works best on phones with more memory."),
+                 detail: "Experimental: play your own Nintendo Switch games in Hinoki, with the HOME Menu, updates and DLC, mods, cheats, cloud saves, frame generation and MetalFX. It needs an iPhone XS, XR or newer, and works best on phones with more memory."),
             Item(symbol: "cpu.fill", title: "Native Metal for PS Vita",
                  detail: "Experimental: a new renderer that talks to your GPU directly, without MoltenVK in between. Frame generation and MetalFX work on it too. Choose it in Settings › Graphics or for each game; Vulkan stays available."),
             Item(symbol: "icloud.fill", title: "Safer cloud saves",

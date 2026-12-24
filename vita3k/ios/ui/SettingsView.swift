@@ -1622,7 +1622,9 @@ struct EdenHost: UIViewControllerRepresentable {
     // surface supplies session callbacks and the host owns every menu tile.
     private static let menuObserver = NotificationCenter.default.addObserver(
         forName: Notification.Name("HinokiSwitchQuickMenu"), object: nil, queue: .main
-    ) { notification in
+    ) { notification in MainActor.assumeIsolated { showMenu(notification) } }
+
+    @MainActor private static func showMenu(_ notification: Notification) {
         guard let surface = notification.object as? UIView,
               let info = notification.userInfo,
               let command = info["command"] as? (String) -> Void else { return }
@@ -1720,7 +1722,7 @@ struct EdenHost: UIViewControllerRepresentable {
         }
         let menu = GameQuickMenuView(items: items(), paused: false, title: info["title"] as? String,
                                      iconPath: info["icon"] as? String, startedAt: info["started"] as? Date,
-                                     detail: L("Paused") + " · Nintendo Switch", rebuild: items, resume: {},
+                                     detail: L("Paused") + " · Nintendo Switch", rebuild: { items() }, resume: {},
                                      onClose: { command("resume") })
         menu.present(in: surface)
     }
