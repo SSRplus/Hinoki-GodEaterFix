@@ -1442,8 +1442,8 @@
 "Free memory in the background" = "Libera memoria in background";
 "When you leave a PS Vita game, Hinoki gives back the memory of textures the game isn't showing and of its own unused heap, so iOS is less likely to close it while you're away. Returning can briefly hitch while textures load again." = "Quando esci da un gioco PS Vita, Hinoki libera la memoria delle texture che il gioco non sta mostrando e la propria memoria inutilizzata, così è meno probabile che iOS lo chiuda mentre non ci sei. Al ritorno può esserci un breve scatto mentre le texture si ricaricano.";
 "PS Vita games save a checkpoint every few minutes of play. If iOS closes Hinoki or it crashes, you can resume from there. Change it in Settings under Save states." = "I giochi PS Vita salvano un checkpoint ogni pochi minuti di gioco. Se iOS chiude Hinoki o si blocca, puoi riprendere da lì. Si cambia in Impostazioni, in Salvataggi di stato.";
-"No more stutter on 3DS" = "Niente più scatti su 3DS";
-"New effects used to stop a 3DS game for a moment. Now a universal shader draws them right away while their own is made behind the game." = "I nuovi effetti fermavano un gioco 3DS per un attimo. Ora uno shader universale li disegna subito, mentre il loro viene preparato in background.";
+"Less stutter on 3DS" = "Meno scatti su 3DS";
+"New effects used to stop a 3DS game for a moment. Now a universal shader draws most of them right away while their own is made behind the game." = "I nuovi effetti fermavano un gioco 3DS per un attimo. Ora uno shader universale ne disegna subito la maggior parte, mentre il loro viene preparato in background.";
 "Imported %@ into LiveArea." = "%@ importato in LiveArea.";
 "Imported %lld Switch games into LiveArea." = "%lld giochi Switch importati in LiveArea.";
 "Already in your library: %lld." = "Già nella tua libreria: %lld.";
