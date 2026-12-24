@@ -1,4 +1,4 @@
-<!-- title: Install | description: Install Hinoki on iPhone or iPad, turn on JIT, and add your first PS Vita or 3DS game. | nav: install -->
+<!-- title: Install | description: Install Hinoki on iPhone or iPad, turn on JIT, and add your first game. | nav: install -->
 <section class="page-head">
   <div class="wrap prose">
     <h1>Install Hinoki</h1>
@@ -73,14 +73,15 @@
         <li>The firmware, <code>PSVUPDAT.PUP</code></li>
         <li>The font package, <code>PSP2UPDAT.PUP</code> (without it, some games show no text)</li>
       </ul>
-      <p class="small muted">Only playing 3DS games? Skip this.</p>
+      <p class="small muted">Only playing 3DS or Switch games? Skip this.</p>
     </li>
 
     <li>
       <h3>Add your games</h3>
-      <p>Tap <b>+</b> and pick a game. Hinoki takes PS Vita <code>.vpk</code>, <code>.pkg</code>, <code>.zip</code> and dumped folders, and 3DS <code>.3ds</code>, <code>.cci</code>, <code>.cia</code>, <code>.cxi</code> and <code>.3dsx</code> files. You can also share a file to Hinoki from Files or Safari.</p>
+      <p>Tap <b>+</b> and pick a game. Hinoki takes PS Vita <code>.vpk</code>, <code>.pkg</code>, <code>.zip</code> and dumped folders, and 3DS <code>.3ds</code>, <code>.cci</code>, <code>.cia</code>, <code>.cxi</code> and <code>.3dsx</code>, and Switch <code>.nsp</code> and <code>.xci</code> files. You can also share a file to Hinoki from Files or Safari.</p>
       <div class="note">
         <p><b>Encrypted 3DS games</b> need the keys from your own console: add <code>aes_keys.txt</code> (and <code>seeddb.bin</code> if you have it) in Settings › Nintendo 3DS › Keys. Decrypted dumps play without them.</p>
+        <p><b>Switch games</b> need <code>prod.keys</code> and the firmware from your own console: add them in Settings › Nintendo Switch. The game files stay where they are, so don't move them afterwards.</p>
       </div>
       <p><b>PS Vita .pkg files</b> need their zRIF licence. Hinoki asks for it, or put a <code>.zrif</code> text file with the same name next to the <code>.pkg</code>. Install the game first, then its update and DLC; Hinoki sorts them if you add them together.</p>
     </li>

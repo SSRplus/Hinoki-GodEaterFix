@@ -27,15 +27,16 @@
   // The system's own title ID example
   const titleId = $("title_id");
   const systemChanged = () => {
-    const is3DS = form.system.value === "Nintendo 3DS";
-    titleId.placeholder = is3DS ? "00040000001B5000" : "PCSA00011";
-    $("title-hint").textContent = is3DS ? "The 16-character ID on the game's page in Hinoki." : "On the game's page in Hinoki.";
+    const long = form.system.value !== "PS Vita";
+    titleId.placeholder = { "PS Vita": "PCSA00011", "Nintendo 3DS": "00040000001B5000", "Nintendo Switch": "0100000000010000" }[form.system.value];
+    $("title-hint").textContent = long ? "The 16-character ID on the game's page in Hinoki." : "On the game's page in Hinoki.";
   };
   form.querySelectorAll("input[name=system]").forEach((r) => r.addEventListener("change", systemChanged));
 
   // Pre-filled from a game on the list, or remembered from your last report
   const params = new URLSearchParams(location.search);
-  if (params.get("system") === "3ds") form.system.value = "Nintendo 3DS";
+  const wanted = { "3ds": "Nintendo 3DS", switch: "Nintendo Switch" }[params.get("system")];
+  if (wanted) form.system.value = wanted;
   if (params.get("game")) form.game.value = params.get("game");
   if (params.get("title_id")) titleId.value = params.get("title_id");
   systemChanged();

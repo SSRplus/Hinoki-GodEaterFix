@@ -78,7 +78,10 @@ final class CommunityCompat: ObservableObject {
         }
     }
 
-    static func system(of app: GameApp) -> String { app.is3DS ? "3ds" : "vita" }
+    static func system(of app: GameApp) -> String { app.isSwitch ? "switch" : app.is3DS ? "3ds" : "vita" }
+
+    /// (the library knows a Switch game by its file: the list needs the title ID)
+    static func titleId(of app: GameApp) -> String { app.isSwitch ? SwitchTitle.id(of: app) ?? "" : app.titleId }
 
     private static func simplified(_ name: String) -> String {
         name.lowercased().filter { $0.isLetter || $0.isNumber }
@@ -87,7 +90,7 @@ final class CommunityCompat: ObservableObject {
     /// The list's entry for a game: by title ID, else by name
     func game(for app: GameApp) -> Game? {
         let system = Self.system(of: app)
-        let id = app.titleId.uppercased()
+        let id = Self.titleId(of: app).uppercased()
         if let match = games.first(where: { $0.system == system && ($0.titleId ?? "").uppercased() == id && !id.isEmpty }) {
             return match
         }
@@ -99,7 +102,7 @@ final class CommunityCompat: ObservableObject {
 
     static func listURL(for app: GameApp) -> URL {
         var parts = URLComponents(url: URL(string: "compat.html", relativeTo: site)!.absoluteURL, resolvingAgainstBaseURL: false)!
-        parts.queryItems = [URLQueryItem(name: "q", value: app.titleId.isEmpty ? app.title : app.titleId),
+        parts.queryItems = [URLQueryItem(name: "q", value: titleId(of: app).isEmpty ? app.title : titleId(of: app)),
                             URLQueryItem(name: "system", value: system(of: app))]
         return parts.url!
     }
@@ -112,7 +115,7 @@ final class CommunityCompat: ObservableObject {
         var items = [
             URLQueryItem(name: "system", value: system(of: app)),
             URLQueryItem(name: "game", value: app.title),
-            URLQueryItem(name: "title_id", value: app.titleId),
+            URLQueryItem(name: "title_id", value: titleId(of: app)),
             URLQueryItem(name: "hinoki_version", value: version),
             URLQueryItem(name: "device", value: GitHubReport.deviceName()),
             URLQueryItem(name: "ios_version", value: UIDevice.current.systemVersion),
@@ -142,10 +145,19 @@ final class CommunityCompat: ObservableObject {
         "memory-mapping-mode": MemoryMappingMode.allCases.map(\.rawValue),
     ]
 
+    static let switchChoices: [String: [String]] = [
+        "eden_resolution": ["0.25x", "0.5x", "0.75x", "1x", "1.25x", "1.5x", "2x"], "eden_filter": ["linear", "fsr", "nearest"],
+        "eden_output": ["0", "720", "900", "1080"], "eden_use_docked": ["0", "1"], "eden_accurate": ["0", "1"], "eden_fx": ["0", "1"],
+        "eden_fg": ["0", "1"], "eden_async_shaders": ["0", "1"], "eden_async_gpu": ["0", "1"], "eden_multi_core": ["0", "1"], "eden_compat": ["0", "1"],
+    ]
+
     /// "hinoki-settings: key=value; …" for the game's own settings (empty when it follows the global ones)
     static func settingsCode(for app: GameApp) -> String {
         var pairs: [(String, String)] = []
-        if app.is3DS {
+        if app.isSwitch {
+            let own = UserDefaults.standard.dictionary(forKey: "eden.game." + app.titleId) as? [String: String] ?? [:]
+            pairs = applicable(own, for: app)
+        } else if app.is3DS {
             for key in N3DSSettings.perGameKeys {
                 if let value = N3DSSettings.gameValue(key, for: app.titleId), !value.isEmpty { pairs.append((key, value)) }
             }
@@ -169,7 +181,7 @@ final class CommunityCompat: ObservableObject {
                 ("widescreen", flag(s.widescreen)),
             ]
         }
-        if !app.is3DS && FrameGeneration.isOn(for: app.titleId) { pairs.append(("frame-generation", "true")) }
+        if !app.is3DS && !app.isSwitch && FrameGeneration.isOn(for: app.titleId) { pairs.append(("frame-generation", "true")) }
         guard !pairs.isEmpty else { return "" }
         return "hinoki-settings: " + pairs.map { "\($0.0)=\($0.1)" }.joined(separator: "; ")
     }
@@ -177,6 +189,7 @@ final class CommunityCompat: ObservableObject {
     /// The recommended settings Hinoki knows how to apply, checked one by one
     static func applicable(_ settings: [String: String], for app: GameApp) -> [(String, String)] {
         settings.compactMap { key, value -> (String, String)? in
+            if app.isSwitch { return switchChoices[key]?.contains(value) == true ? (key, value) : nil }
             if app.is3DS {
                 guard N3DSSettings.perGameKeys.contains(key), value.count <= 4, Int(value) != nil else { return nil }
                 return (key, value)
@@ -194,6 +207,13 @@ final class CommunityCompat: ObservableObject {
     @discardableResult
     static func apply(_ settings: [String: String], to app: GameApp) -> Int {
         let pairs = applicable(settings, for: app)
+        if app.isSwitch {
+            let store = "eden.game." + app.titleId
+            var own = UserDefaults.standard.dictionary(forKey: store) as? [String: String] ?? [:]
+            for (key, value) in pairs { own[key] = value }
+            UserDefaults.standard.set(own, forKey: store)
+            return pairs.count
+        }
         for (key, value) in pairs {
             if app.is3DS {
                 v3k_n3ds_set_game_setting(app.titleId, key, value)
@@ -215,12 +235,18 @@ final class CommunityCompat: ObservableObject {
             "widescreen": "Widescreen", "frame-generation": "Frame generation", "resolution_factor": "Internal resolution", "texture_filter": "Texture filter",
             "async_shader_compilation": "Async shader compilation", "shaders_accurate_mul": "Accurate shader multiplication",
             "custom_textures": "Custom textures", "is_new_3ds": "New 3DS", "region_value": "Region", "system_language": "System language", "cpu_clock_percentage": "CPU clock",
+            "eden_resolution": "Resolution", "eden_filter": "Scaling filter", "eden_output": "Output height", "eden_use_docked": "Docked mode",
+            "eden_accurate": "High GPU accuracy", "eden_fx": "MetalFX", "eden_fg": "Frame generation", "eden_async_shaders": "Asynchronous shaders",
+            "eden_async_gpu": "Asynchronous GPU", "eden_multi_core": "Multicore CPU", "eden_compat": "Compatibility mode",
         ]
         return L(names[key] ?? key)
     }
 
-    static func valueLabel(_ value: String) -> String {
+    static func valueLabel(_ value: String, _ key: String = "") -> String {
         switch value {
+        case "0" where key == "eden_output": return L("Native")
+        case "1" where key.hasPrefix("eden_"): return L("On")
+        case "0" where key.hasPrefix("eden_"): return L("Off")
         case "true": return L("On")
         case "false": return L("Off")
         default: return value
@@ -285,7 +311,7 @@ struct CommunityCompatSection: View {
                             }
                             Button("Cancel", role: .cancel) {}
                         } message: {
-                            Text(pairs.map { "\(CommunityCompat.label($0.0)): \(CommunityCompat.valueLabel($0.1))" }.joined(separator: "\n"))
+                            Text(pairs.map { "\(CommunityCompat.label($0.0)): \(CommunityCompat.valueLabel($0.1, $0.0))" }.joined(separator: "\n"))
                         }
                         if let appliedCount {
                             Label(String(format: L("%lld settings set for this game. Change them any time above."), appliedCount), systemImage: "checkmark.circle.fill")

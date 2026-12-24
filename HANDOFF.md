@@ -849,6 +849,25 @@ HOME at 42. **What each fix does on a phone is not known yet**; the causes are f
   `String` need `L()`: `Text(item.title)` and `Picker(title, ...)` are not looked up by themselves. Left: most of the credits, and in
   `.ci/eden/Play.swift` the titles of `SwitchOptionRow` (changing it means building the whole Switch core).
 
+### 2.36 Switch catches up with PS Vita and 3DS (24 December 2026)
+
+- **Updates and DLC** (`SwitchContent.swift`): `Eden/addons/<library ID>/`, which the core reads as an "external content" folder of its own
+  (`HKAddonFolder`, set in `LoadGameInternal` before the factories are made). Off: `Eden/addons-off/`. An imported file is recognized by the
+  title ID in its name, or by its tickets when every title in it has one; a merged game with its update stays a game. The core test starts
+  a game beside broken and cut off files. **No real update has been tried**, there is none on the build machines.
+- **Cheats**: `Eden/cheats/<library ID>.json`, handed over as `mods/<library ID>/cheat_hinoki.txt`. Such a list has no build ID, and the core
+  gave it to every program of a game; the last one (`sdk`) won and the addresses were wrong. Only `main` gets it now.
+- **Saves**: `nand/user/save/0000000000000000/<player>/<title ID>`; the player is the first of `profiles.dat` and differs from phone to phone.
+  Cloud saves sync one folder (the player's, or the console's when only that has files). The upload waits for the end of the closing
+  (`SwitchTeardown`). Before the first Switch game on a phone there is no player: nothing syncs until one was played.
+- **Pictures** (screenshots, Translate screen, live translation) are taken with `drawHierarchy` from the core's view. `.ci/tests/metal_picture.swift`
+  proves on a simulator that this sees a Metal layer and not the menu over it.
+- **Game speed** (`HKSetSpeed`), **session recap** (the player posts `HinokiSwitchRate` once a second; no hitches are counted), clips.
+- **Motion**: the core wants x right, y up on the screen, z out of it, flat is (0, 0, -1): derived from `sdl_driver.cpp` and Eden's Android app, which
+  agree. A controller's acceleration was passed on with the wrong axes. The phone's own sensors can be used (Phone motion, off by default).
+- Also new: remove a game from the library, compatibility reports, title ID and size on the information page.
+- Tests: `.ci/tests/switch_content.swift` (files, cheats, saves, cloud) and two runs in `.ci/eden-test/run.sh` (addons, percent).
+
 ## 3. New lessons (do not repeat)
 
 - **nx-hbmenu does not use the GPU.** The rounds of 2.24 and 2.25 tested starting, closing and the display, not one

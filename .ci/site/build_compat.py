@@ -141,6 +141,8 @@ def normalise_system(value):
     value = (value or "").lower()
     if "3ds" in value:
         return "3ds"
+    if "switch" in value:
+        return "switch"
     if "vita" in value:
         return "vita"
     return None
@@ -150,7 +152,7 @@ def clean_title_id(value, system):
     value = re.sub(r"[^0-9A-Za-z]", "", value or "").upper()
     if system == "vita" and re.fullmatch(r"[A-Z]{4}\d{5}", value):
         return value
-    if system == "3ds" and re.fullmatch(r"[0-9A-F]{16}", value):
+    if system in ("3ds", "switch") and re.fullmatch(r"[0-9A-F]{16}", value):
         return value
     return ""
 

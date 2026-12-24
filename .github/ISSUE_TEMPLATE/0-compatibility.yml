@@ -1,5 +1,5 @@
 name: Game compatibility report
-description: How a PS Vita or 3DS game runs in Hinoki. Reports appear on the Hinoki website's compatibility list.
+description: How a PS Vita, 3DS or Switch game runs in Hinoki. Reports appear on the Hinoki website's compatibility list.
 title: "[Compat] "
 labels: ["compatibility"]
 body:
@@ -15,6 +15,7 @@ body:
       options:
         - PS Vita
         - Nintendo 3DS
+        - Nintendo Switch
     validations:
       required: true
   - type: input
@@ -29,7 +30,7 @@ body:
     id: title_id
     attributes:
       label: Title ID
-      description: "PS Vita: from the game's page in Hinoki (like PCSA00011). 3DS: the 16-character ID (like 00040000001B5000). Leave empty if you can't find it."
+      description: "PS Vita: from the game's page in Hinoki (like PCSA00011). 3DS and Switch: the 16-character ID (like 00040000001B5000). Leave empty if you can't find it."
       placeholder: PCSA00011
   - type: input
     id: game_version

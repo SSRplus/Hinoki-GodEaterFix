@@ -24,7 +24,7 @@ export const STATUS_TEXT = {
   "Broken": "Won't install or start at all.",
 };
 
-export const SYSTEM_NAME = { vita: "PS Vita", "3ds": "Nintendo 3DS" };
+export const SYSTEM_NAME = { vita: "PS Vita", "3ds": "Nintendo 3DS", switch: "Nintendo Switch" };
 
 export async function loadCompat() {
   const response = await fetch("data/compat.json", { cache: "no-cache" });

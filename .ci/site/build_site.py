@@ -65,7 +65,7 @@ FOOT = """</main>
   <div class="wrap">
     <div class="about">
       <a class="brand" href="./"><img src="assets/img/icon-180.png" alt="" width="30" height="30">Hinoki</a>
-      <p>PS Vita and Nintendo 3DS emulation for iPhone and iPad, built on Vita3K and Azahar. Free and open source under the GPL.</p>
+      <p>PS Vita, Nintendo 3DS and Nintendo Switch emulation for iPhone and iPad, built on Vita3K, Azahar and Eden. Free and open source under the GPL.</p>
       <p class="small">Hinoki isn't affiliated with Sony or Nintendo. Play games you own.</p>
     </div>
     <div>

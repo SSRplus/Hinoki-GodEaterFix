@@ -4697,3 +4697,23 @@ edit(hw, '''            HKMotion(Unmanaged.passUnretained(motion).toOpaque(), Sw
 ''')
 edit(hw, "        EdenInputMixer.shared.release(.hardware)\n        setAttached(false)\n", "        EdenInputMixer.shared.release(.hardware)\n        setAttached(false)\n        updateMotion()\n")
 edit(hw, "        guard !started else { return }\n        started = true\n", "        guard !started else { return }\n        started = true\n        updateMotion()\n")
+
+# A damaged .nsp in the updates and DLC folder: its header's numbers were trusted, which asked for gigabytes of
+# memory or never got to the end of the list (the counter has 16 bits)
+edit(Path('src/core/file_sys/partition_filesystem.cpp'), """    // Actually read in now...
+    std::vector<u8> file_data = file->ReadBytes(metadata_size);
+""", """    if (pfs_header.num_entries > 0xFFFF || metadata_size > file->GetSize()) {
+        status = Loader::ResultStatus::ErrorIncorrectPFSFileSize;
+        return;
+    }
+
+    // Actually read in now...
+    std::vector<u8> file_data = file->ReadBytes(metadata_size);
+""")
+edit(Path('src/core/file_sys/partition_filesystem.cpp'), """        memcpy(&entry, &file_data[entries_offset + (i * entry_size)], sizeof(FSEntry));
+""", """        memcpy(&entry, &file_data[entries_offset + (i * entry_size)], sizeof(FSEntry));
+        if (entry.strtab_offset >= pfs_header.strtab_size) {
+            status = Loader::ResultStatus::ErrorIncorrectPFSFileSize;
+            return;
+        }
+""")

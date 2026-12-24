@@ -9,7 +9,7 @@
 // Vars:    REPO, ALLOWED_ORIGINS (comma-separated)
 // KV:      MEDIA
 
-const SYSTEMS = ["PS Vita", "Nintendo 3DS"];
+const SYSTEMS = ["PS Vita", "Nintendo 3DS", "Nintendo Switch"];
 const STATUSES = ["Playable", "Ingame+", "Ingame-", "Menu", "Intro", "Boots", "Crashes", "Broken"];
 const SPEEDS = ["Full speed", "Mostly full speed", "Slow but playable", "Very slow", "Doesn't get far enough to tell"];
 const JITS = ["StikDebug", "Built-in JIT", "SideStore", "AltStore (AltJIT)", "TrollStore", "LiveContainer", "Other", "No JIT"];

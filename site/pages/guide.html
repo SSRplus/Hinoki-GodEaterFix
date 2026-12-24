@@ -1,4 +1,4 @@
-<!-- title: Guide | description: Everything about using Hinoki: the library, controls, mods and patches, PS Vita and 3DS settings, performance and saves. | nav: guide -->
+<!-- title: Guide | description: Everything about using Hinoki: the library, controls, mods and patches, PS Vita, 3DS and Switch settings, performance and saves. | nav: guide -->
 <section class="page-head">
   <div class="wrap prose">
     <h1>Using Hinoki</h1>
@@ -15,6 +15,7 @@
       <li><a href="#patcher">Patching a game file</a></li>
       <li><a href="#vita">PS Vita settings</a></li>
       <li><a href="#3ds">3DS settings</a></li>
+      <li><a href="#switch">Switch games</a></li>
       <li><a href="#speed">Getting the best speed</a></li>
       <li><a href="#saves">Saves and storage</a></li>
       <li><a href="#problems">When something goes wrong</a></li>
@@ -23,7 +24,7 @@
 
   <div class="prose">
     <h2 id="library">The library</h2>
-    <p>Every game you add, PS Vita or 3DS, lands in one library. Tap a game to play. Press and hold it for everything else: its settings, patches, cheats, mods, updates and DLC, save backups, and <b>Add to Home Screen</b>, which walks you through a Home Screen icon that opens the game directly.</p>
+    <p>Every game you add lands in one library, whatever it was made for. Tap a game to play. Press and hold it for everything else: its settings, patches, cheats, mods, updates and DLC, saves, and <b>Add to Home Screen</b>, which walks you through a Home Screen icon that opens the game directly.</p>
     <p>PS Vita fans can switch the library for a Vita-style home screen with bubbles, LiveAreas and themes in Settings › Appearance &amp; music.</p>
 
     <h2 id="controls">Controls</h2>
@@ -40,10 +41,10 @@
 
     <h2 id="mods">Mods, patches and cheats</h2>
     <ul>
-      <li><b>Mod catalog</b> (Settings › Mod catalog, or a game's page): fan translations, restorations and enhancements for both systems, always the newest version, installed in one tap. Some entries need a step on a computer first; those link to the project's page.</li>
+      <li><b>Mod library</b> (Settings › Mod library, or a game's page): fan translations, restorations and enhancements for all three systems, always the newest version, installed in one tap. Some entries need a step on a computer first; those link to the project's page.</li>
       <li><b>Patches</b> for PS Vita games come from the community patch list: 60 FPS, resolution and bug fixes. Download the list once, then switch patches on per game.</li>
-      <li><b>Cheats</b> use the VitaCheat format for PS Vita and Gateway codes for 3DS.</li>
-      <li><b>Your own mods:</b> PS Vita mods in the rePatch layout and 3DS LayeredFS mods (<code>romfs</code> and <code>exefs</code> folders) install from a <code>.zip</code> or <code>.7z</code> in the game's Mods page. 3DS texture packs inside a mod are set up for you.</li>
+      <li><b>Cheats</b> use the VitaCheat format for PS Vita, Gateway codes for 3DS and Atmosphère codes for Switch. A cheat only fits the exact version of a game it was made for.</li>
+      <li><b>Your own mods:</b> PS Vita mods in the rePatch layout and 3DS LayeredFS mods (<code>romfs</code> and <code>exefs</code> folders) install from a <code>.zip</code> or <code>.7z</code> in the game's Mods page. 3DS texture packs inside a mod are set up for you. Switch mods made for Atmosphère, yuzu or Ryujinx work as they are.</li>
     </ul>
 
     <h2 id="patcher">Patching a game file</h2>
@@ -66,6 +67,18 @@
       <li><b>Per-game settings:</b> each 3DS game can override resolution, filters, region and New 3DS mode from its page.</li>
     </ul>
 
+    <h2 id="switch">Switch games</h2>
+    <p>Switch support is new in Hinoki 3.0 and still experimental. It needs an iPhone XS, XR or newer, and phones with 8&nbsp;GB of memory run the most games.</p>
+    <ul>
+      <li><b>Before the first game:</b> add <code>prod.keys</code> and the firmware from your own console in Settings › Nintendo Switch.</li>
+      <li><b>Games stay where they are.</b> Hinoki opens the <code>.nsp</code> or <code>.xci</code> in place, so don't move or delete it. Remove from library forgets a game without touching its file.</li>
+      <li><b>Updates &amp; DLC</b> are on the game's page. They are copied into Hinoki, and you can switch each one off.</li>
+      <li><b>Saves</b> can be exported, imported (from JKSV, Checkpoint or another emulator) and synced with cloud saves. There are no save states.</li>
+      <li><b>New scenes can pause</b> for a few seconds the first time, while their shaders are made. They're kept for the next time.</li>
+      <li><b>Too hot or too slow?</b> Lower the resolution to 0.75x or 0.5x and turn on MetalFX in the game's settings. Frame generation makes motion look smoother, but the game itself doesn't run faster.</li>
+      <li><b>A game that crashes or misbehaves:</b> try Compatibility mode in its settings. It's slower.</li>
+    </ul>
+
     <h2 id="speed">Getting the best speed</h2>
     <ul>
       <li>Start with the defaults. Change one thing at a time.</li>
@@ -78,7 +91,7 @@
     <h2 id="saves">Saves and storage</h2>
     <ul>
       <li>Updating Hinoki keeps your games, saves and play time.</li>
-      <li><b>Export all saves</b> (Settings › Cloud saves) puts every PS Vita and 3DS save into one file you can AirDrop or keep in Files, and restores it on another device.</li>
+      <li><b>Export all saves</b> (Settings › Cloud saves) puts every PS Vita, 3DS and Switch save into one file you can AirDrop or keep in Files, and restores it on another device.</li>
       <li><b>Game compression</b> shrinks games you've installed and keeps them playable.</li>
       <li>Games can live on an external drive: Settings › Storage &amp; files › Choose folder or drive.</li>
     </ul>

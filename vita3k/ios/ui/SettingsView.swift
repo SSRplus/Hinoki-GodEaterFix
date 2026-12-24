@@ -1890,6 +1890,9 @@ struct SwitchGameSettings: View {
                     }
                     NavigationLink { SwitchCheatsView(game: game) } label: { Label("Cheats", systemImage: "wand.and.stars") }
                 }
+                CommunityCompatSection(app: game) {
+                    values = UserDefaults.standard.dictionary(forKey: "eden.game." + game.id) as? [String: String] ?? [:]
+                }
                 SwitchDataSection(game: game) { dismiss() }
                 Section {
                     Button { globalOptions = true } label: {
