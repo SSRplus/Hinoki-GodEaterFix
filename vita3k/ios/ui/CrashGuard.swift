@@ -34,6 +34,7 @@ enum CrashGuard {
     /// Hinoki was opened. Taken out of the way at once: the crash report is only read a little later, when a new
     /// game may be running, and a game that was swiped away must not be blamed for a later crash
     static func appOpened() {
+        last = nil
         let defaults = UserDefaults.standard
         guard let titleId = defaults.string(forKey: runningKey) else { return }
         let started = defaults.double(forKey: startedKey)
