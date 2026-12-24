@@ -197,7 +197,7 @@ struct SettingsPage: Identifiable {
         ]),
         Group(title: "Nintendo Switch", pages: [
             page("eden", "Nintendo Switch", "Graphics, controls, firmware and keys", "gamecontroller.fill", .red,
-                 "switch eden moltenvk home menu mii maker") {
+                 "switch eden moltenvk home menu mii maker prod.keys title.keys keys firmware") {
                 EdenSettings().navigationTitle("Nintendo Switch").navigationBarTitleDisplayMode(.inline)
             },
         ]),
