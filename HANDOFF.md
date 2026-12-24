@@ -821,6 +821,22 @@ HOME at 42. **What each fix does on a phone is not known yet**; the causes are f
 - Not merged, on purpose: `mac`, `mac-nx` (the Mac app), `metal-renderer`, `codex/metal-cadence-preview`, `codex/hinoki-scale-metal-dec17`
   (experiments that were replaced), `docs-2.0`, `ui-previews`, `switch-core-test` (scratch).
 
+### 2.34 3DS: the universal shader, faster builds, pull requests 27 and 28 (23 December 2026)
+
+- **Tomodachi Life at 26 to 28 of 30 FPS** (log ca734acb): a frame takes about 7 of its 33 ms. The rest was 17 stops of 80 to 580 ms, nearly all
+  of it shader compiles: draws of up to 6 vertices waited for theirs, bigger ones were left out.
+- **`msl_universal_shader.cpp`** draws both kinds until their own program is there: it reads the six combiner stages from a buffer. Not for
+  draws that use the fragment lighting, procedural, cube or shadow textures, logic operations or emulated min/max blending (they wait or are
+  left out, as before). The vertices of such a draw come from the CPU, so only one vertex program is needed. It is not part of
+  `METAL_SHADER_SOURCE_HASH`: the players' caches stay valid. A log line every 600 frames says how often it drew.
+- **Test**: `.ci/tests/universal_shader_materials.cpp` (runs anywhere, links the two generators) and `universal_shader.mm` (a Mac). 800 random
+  materials: depth the same in all, the picture in 796, small differences at edges in 4. On that Mac a program takes 47 ms (up to 147), of
+  it 42 from the source. The universal one takes 100 ms once, another blending 0.1 ms. **Not run on a phone yet.**
+- Frame generation's model was set up inside a frame (1.6 s stop at the start). It loads behind the game now (`FrameGeneratorHooks::load`).
+- **Builds took an hour**: the repository's 10 GB of caches were full of copies from pull requests and test runs, and the 3DS core's compiler
+  cache was thrown out (99% misses). Those runs save none now, and every run asks for the 3DS core's. Caches belong to a branch:
+  only those of `main` are seen everywhere, so work on `main` or branches from it. Never cancel the first run after a big change.
+
 ## 3. New lessons (do not repeat)
 
 - **nx-hbmenu does not use the GPU.** The rounds of 2.24 and 2.25 tested starting, closing and the display, not one

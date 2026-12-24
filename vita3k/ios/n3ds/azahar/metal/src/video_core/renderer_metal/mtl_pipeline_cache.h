@@ -8,6 +8,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -19,6 +20,7 @@
 #include "common/thread_worker.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/renderer_metal/mtl_common.h"
+#include "video_core/shader/generator/msl_universal_shader.h"
 #include "video_core/shader/generator/pica_fs_config.h"
 
 namespace Pica {
@@ -135,6 +137,27 @@ public:
     id<MTLRenderPipelineState> GetPipeline(const PipelineKey& key, const ShaderHandle& vertex,
                                            const ShaderHandle& fragment, bool wait);
 
+    /// The pipeline if it is there already; `known` says whether its building has ended (nil then means that it
+    /// failed). Never waits.
+    id<MTLRenderPipelineState> FindPipeline(const PipelineKey& key, bool& known) const;
+
+    /// Builds the pipeline behind the game, for the next time.
+    void QueuePipeline(const PipelineKey& key, const ShaderHandle& vertex,
+                       const ShaderHandle& fragment);
+
+    /**
+     * The pipeline that draws with the universal fragment shader (msl_universal_shader.h) and the
+     * vertices shaded on the CPU, while the one of `key` is made. With `wait` it is built in place when it is
+     * not there (once per kind of blending), otherwise nil is returned then and it is built behind the game.
+     */
+    id<MTLRenderPipelineState> GetUniversalPipeline(const PipelineKey& key, bool writes_depth,
+                                                    bool wait);
+
+    /// What the universal shader needs to draw with the current state, nothing when it can't.
+    std::optional<Pica::Shader::Generator::MSL::UniversalDraw> UniversalDrawFor(
+        const Pica::RegsInternal& regs, const Pica::Shader::UserConfig& user,
+        bool has_color_attachment, bool has_depth_attachment) const;
+
     /// Returns the depth/stencil state for the provided key.
     id<MTLDepthStencilState> GetDepthStencilState(const DepthStencilKey& key);
 
@@ -183,6 +206,11 @@ public:
 private:
     struct Pipeline;
 
+    std::shared_ptr<Pipeline>& AddPipeline(const PipelineKey& key, const ShaderHandle& vertex,
+                                           const ShaderHandle& fragment);
+    void QueueBuild(const std::shared_ptr<Pipeline>& pipeline);
+    void PrepareUniversalPipelines();
+
     ShaderHandle MakeShader(u64 hash, bool is_vertex, std::string source);
     void CompileShader(Shader& shader);
     void BuildPipeline(Pipeline& pipeline);
@@ -205,6 +233,10 @@ private:
     bool VertexFastMath() const;
     bool fragment_quaternion_fix{};
     ShaderHandle trivial_vertex_shader;
+    /// The universal fragment shader, without and with a depth output.
+    std::array<ShaderHandle, 2> universal_shaders;
+    u32 universal_draws{};
+    u32 frames_since_universal{};
 
     // Only accessed from the GPU thread.
     std::unordered_map<u64, ShaderHandle> fragment_shaders;

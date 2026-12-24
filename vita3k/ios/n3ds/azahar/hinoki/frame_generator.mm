@@ -20,6 +20,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <mutex>
+#include <optional>
 #include <vector>
 
 #include "common/logging/log.h"
@@ -99,11 +101,23 @@ bool MakeSlot(id<MTLDevice> device, int width, int height, NSDictionary* require
     return true;
 }
 
-bool Prepare(void* device_pointer, u32 width, u32 height) {
-    ReleaseSlots();
-    g_processor = nil;
+/// The interpolation and its buffers for one size
+struct Session {
+    u32 width = 0;
+    u32 height = 0;
+    bool works = false;
+    std::vector<Slot> slots;
+    id processor = nil;
+};
+
+std::mutex g_load_mutex;
+std::optional<Session> g_loaded; // made behind the game, waiting for Prepare
+bool g_loading = false;
+
+bool Make(id<MTLDevice> device, u32 width, u32 height, Session& session) {
+    session.width = width;
+    session.height = height;
     if (@available(iOS 26.0, *)) {
-        id<MTLDevice> device = (__bridge id<MTLDevice>)device_pointer;
         if (![VTLowLatencyFrameInterpolationConfiguration isSupported]) {
             LOG_INFO(Render, "Frame generation: this device can't interpolate frames");
             return false;
@@ -149,12 +163,68 @@ bool Prepare(void* device_pointer, u32 width, u32 height) {
             return false;
         }
         LOG_INFO(Render, "Frame generation: interpolating {}x{} frames", width, height);
-        g_slots = std::move(created);
-        g_processor = processor;
-        g_counter = 0;
+        session.slots = std::move(created);
+        session.processor = processor;
+        session.works = true;
         return true;
     }
     return false;
+}
+
+void Release(Session& session) {
+    for (Slot& slot : session.slots) {
+        CVPixelBufferRelease(slot.buffer);
+    }
+    session.slots.clear();
+}
+
+bool Load(void* device_pointer, u32 width, u32 height) {
+    const std::lock_guard lock{g_load_mutex};
+    if (g_loaded && g_loaded->width == width && g_loaded->height == height) {
+        return true;
+    }
+    if (!g_loading) {
+        g_loading = true;
+        id<MTLDevice> device = (__bridge id<MTLDevice>)device_pointer;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+          Session session;
+          @autoreleasepool {
+              Make(device, width, height, session);
+          }
+          const std::lock_guard done{g_load_mutex};
+          if (g_loaded) {
+              Release(*g_loaded); // another size, not wanted any more
+          }
+          g_loaded = std::move(session);
+          g_loading = false;
+        });
+    }
+    return false;
+}
+
+bool Prepare(void* device_pointer, u32 width, u32 height) {
+    ReleaseSlots();
+    g_processor = nil;
+    Session session;
+    bool ready = false;
+    {
+        const std::lock_guard lock{g_load_mutex};
+        if (g_loaded && g_loaded->width == width && g_loaded->height == height) {
+            session = std::move(*g_loaded);
+            g_loaded.reset();
+            ready = true;
+        }
+    }
+    if (!ready) {
+        Make((__bridge id<MTLDevice>)device_pointer, width, height, session);
+    }
+    if (!session.works) {
+        return false;
+    }
+    g_slots = std::move(session.slots);
+    g_processor = session.processor;
+    g_counter = 0;
+    return true;
 }
 
 void* Texture(u32 slot, u32 plane) {
@@ -303,6 +373,7 @@ void InstallFrameGenerator() {
     }
     Metal::FrameGeneratorHooks hooks;
     hooks.prepare = &Prepare;
+    hooks.load = &Load;
     hooks.texture = &Texture;
     hooks.interpolate = &Interpolate;
     Metal::SetFrameGeneratorHooks(std::move(hooks));

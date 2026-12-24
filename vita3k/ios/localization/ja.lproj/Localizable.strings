@@ -1444,3 +1444,5 @@
 "Free memory in the background" = "バックグラウンドでメモリを解放";
 "When you leave a PS Vita game, Hinoki gives back the memory of textures the game isn't showing and of its own unused heap, so iOS is less likely to close it while you're away. Returning can briefly hitch while textures load again." = "PS Vita のゲームから離れると、Hinoki はゲームが表示していないテクスチャと未使用のメモリを解放し、離れている間に iOS に終了されにくくします。戻ったときは、テクスチャを読み込み直す間、少し引っかかることがあります。";
 "PS Vita games save a checkpoint every few minutes of play. If iOS closes Hinoki or it crashes, you can resume from there. Change it in Settings under Save states." = "PS Vita のゲームは、数分プレイするごとにチェックポイントを保存します。iOS が Hinoki を終了したりクラッシュしたりしても、そこから再開できます。設定のステートセーブで変更できます。";
+"No more stutter on 3DS" = "3DS のカクつきを解消";
+"New effects used to stop a 3DS game for a moment. Now a universal shader draws them right away while their own is made behind the game." = "これまでは、新しいエフェクトが出るたびに 3DS のゲームが一瞬止まっていました。専用シェーダーを裏で用意する間、汎用シェーダーがすぐに描画するようになりました。";

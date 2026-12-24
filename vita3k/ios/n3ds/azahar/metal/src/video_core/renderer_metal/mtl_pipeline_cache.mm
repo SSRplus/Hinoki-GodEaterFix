@@ -15,6 +15,7 @@
 #include "common/frame_cost.h"
 #include "common/logging/log.h"
 #include "common/microprofile.h"
+#include "common/scope_exit.h"
 #include "common/scm_rev.h"
 #include "common/settings.h"
 #include "common/zstd_compression.h"
@@ -130,6 +131,7 @@ struct PipelineCache::Shader {
     u64 hash{};
     bool is_vertex{};
     std::string source;
+    const char* entry_point = nullptr; ///< nullptr: the usual one of its stage
     std::once_flag once;
     id<MTLFunction> function = nil;
     std::atomic<bool> compiled{};
@@ -183,6 +185,20 @@ PipelineCache::PipelineCache(const Instance& instance_, MTLVertexDescriptor* ver
                                          GetQualityOptions().half_interpolants));
     CompileShader(*trivial_vertex_shader);
     ASSERT_MSG(!trivial_vertex_shader->failed, "Failed to compile the Metal vertex shader");
+
+    for (u32 depth = 0; depth < universal_shaders.size(); depth++) {
+        std::string source = MSL::GenerateUniversalFragmentShader(
+            GetQualityOptions().fast_lighting, GetQualityOptions().half_interpolants,
+            GetQualityOptions().max_anisotropy > 1);
+        const u64 hash = Common::HashCombine(Common::ComputeHash64(source.data(), source.size()),
+                                             0x0A11'5EED'0000'0000ULL + depth);
+        auto shader = MakeShader(hash, false, std::move(source));
+        shader->entry_point =
+            depth ? MSL::FS_UNIVERSAL_DEPTH_ENTRY_POINT : MSL::FS_UNIVERSAL_ENTRY_POINT;
+        // (found there by the pipelines of the disk cache)
+        fragment_shaders.emplace(hash, shader);
+        universal_shaders[depth] = std::move(shader);
+    }
 
     // Leave a core for the emulated CPU and one for the GPU thread.
     const u32 cores = std::max(std::thread::hardware_concurrency(), 2u);
@@ -413,8 +429,9 @@ void PipelineCache::CompileShader(Shader& shader) {
                             !shader.is_vertex);
                 if (library) {
                     function = [library
-                        newFunctionWithName:ToNSString(shader.is_vertex ? MSL::VS_ENTRY_POINT
-                                                                        : MSL::FS_ENTRY_POINT)];
+                        newFunctionWithName:ToNSString(shader.entry_point ? shader.entry_point
+                                                       : shader.is_vertex ? MSL::VS_ENTRY_POINT
+                                                                          : MSL::FS_ENTRY_POINT)];
                 }
             }
         }
@@ -684,11 +701,10 @@ void PipelineCache::BuildPipeline(Pipeline& pipeline) {
     });
 }
 
-id<MTLRenderPipelineState> PipelineCache::GetPipeline(const PipelineKey& key,
-                                                      const ShaderHandle& vertex,
-                                                      const ShaderHandle& fragment, bool wait) {
-    const u64 hash = key.Hash();
-    auto& entry = pipelines[hash];
+std::shared_ptr<PipelineCache::Pipeline>& PipelineCache::AddPipeline(const PipelineKey& key,
+                                                                     const ShaderHandle& vertex,
+                                                                     const ShaderHandle& fragment) {
+    auto& entry = pipelines[key.Hash()];
     if (!entry) {
         entry = std::make_shared<Pipeline>();
         entry->key = key;
@@ -697,6 +713,121 @@ id<MTLRenderPipelineState> PipelineCache::GetPipeline(const PipelineKey& key,
         AppendRecord(RECORD_PIPELINE,
                      {reinterpret_cast<const u8*>(&key), sizeof(PipelineKey)});
     }
+    return entry;
+}
+
+void PipelineCache::QueueBuild(const std::shared_ptr<Pipeline>& pipeline) {
+    if (pipeline->queued) {
+        return;
+    }
+    pipeline->queued = true;
+    workers->QueueWork([this, pipeline] {
+        pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+        BuildPipeline(*pipeline);
+    });
+}
+
+id<MTLRenderPipelineState> PipelineCache::FindPipeline(const PipelineKey& key, bool& known) const {
+    const auto it = pipelines.find(key.Hash());
+    known = it != pipelines.end() && it->second->done.load(std::memory_order_acquire);
+    return known ? it->second->state : nil;
+}
+
+void PipelineCache::QueuePipeline(const PipelineKey& key, const ShaderHandle& vertex,
+                                  const ShaderHandle& fragment) {
+    QueueBuild(AddPipeline(key, vertex, fragment));
+}
+
+std::optional<MSL::UniversalDraw> PipelineCache::UniversalDrawFor(
+    const Pica::RegsInternal& regs, const Pica::Shader::UserConfig& user, bool has_color_attachment,
+    bool has_depth_attachment) const {
+    if (!Settings::values.async_shader_compilation.GetValue()) {
+        return std::nullopt;
+    }
+    const Pica::Shader::FSConfig fs_config{regs};
+    MSL::MetalFSConfig metal_config{};
+    metal_config.has_color_attachment = has_color_attachment;
+    metal_config.has_depth_attachment = has_depth_attachment;
+    metal_config.vertex_depth = UsesVertexDepth(regs, has_depth_attachment);
+    metal_config.conservative_w_depth = ConservativeWDepth(regs, has_depth_attachment);
+    metal_config.hardware_scissor = GetQualityOptions().draw_optimizations;
+    return MSL::MakeUniversalDraw(fs_config, user, GetProfile(), metal_config);
+}
+
+id<MTLRenderPipelineState> PipelineCache::GetUniversalPipeline(const PipelineKey& wanted,
+                                                               bool writes_depth, bool wait) {
+    PipelineKey key = wanted;
+    key.vs_hash = 0;
+    ShaderHandle fragment;
+    if (!key.no_fragment) {
+        fragment = universal_shaders[writes_depth ? 1 : 0];
+        key.fs_hash = fragment->hash;
+    }
+    const auto& entry = AddPipeline(key, trivial_vertex_shader, fragment);
+    if (!entry->done.load(std::memory_order_acquire)) {
+        if (!wait) {
+            QueueBuild(entry);
+            return nil;
+        }
+        BuildPipeline(*entry);
+    }
+    if (entry->state != nil) {
+        universal_draws++;
+    }
+    return entry->state;
+}
+
+void PipelineCache::PrepareUniversalPipelines() {
+    // The usual states of a 3DS game, for a game that is played for the first time: every colour surface is
+    // RGBA8 here. Anything else joins the game's own list the first time it is drawn.
+    struct Blend {
+        u8 enable, src_rgb, dst_rgb, src_alpha, dst_alpha;
+    };
+    const auto factor = [](MTLBlendFactor f) { return static_cast<u8>(f); };
+    const u8 one = factor(MTLBlendFactorOne), zero = factor(MTLBlendFactorZero),
+             alpha = factor(MTLBlendFactorSourceAlpha),
+             inverse = factor(MTLBlendFactorOneMinusSourceAlpha);
+    const std::array<Blend, 7> blends{{{0, 0, 0, 0, 0},
+                                       {1, alpha, inverse, alpha, inverse},
+                                       {1, alpha, inverse, one, inverse},
+                                       {1, alpha, inverse, one, zero},
+                                       {1, alpha, inverse, zero, one},
+                                       {1, alpha, one, alpha, one},
+                                       {1, one, inverse, one, inverse}}};
+    const std::array<std::pair<MTLPixelFormat, MTLPixelFormat>, 3> depths{
+        {{MTLPixelFormatInvalid, MTLPixelFormatInvalid},
+         {MTLPixelFormatDepth32Float_Stencil8, MTLPixelFormatDepth32Float_Stencil8},
+         {MTLPixelFormatDepth32Float, MTLPixelFormatInvalid}}};
+    for (const auto& [depth, stencil] : depths) {
+        for (const Blend& blend : blends) {
+            PipelineKey key{};
+            key.color_format = static_cast<u32>(MTLPixelFormatRGBA8Unorm);
+            key.depth_format = static_cast<u32>(depth);
+            key.stencil_format = static_cast<u32>(stencil);
+            key.write_mask = static_cast<u8>(MTLColorWriteMaskAll);
+            key.blend_enable = blend.enable;
+            key.src_rgb = blend.src_rgb;
+            key.dst_rgb = blend.dst_rgb;
+            key.src_alpha = blend.src_alpha;
+            key.dst_alpha = blend.dst_alpha;
+            const ShaderHandle& shader = universal_shaders[0];
+            key.fs_hash = shader->hash;
+            auto& entry = pipelines[key.Hash()];
+            if (!entry) {
+                entry = std::make_shared<Pipeline>();
+                entry->key = key;
+                entry->vertex = trivial_vertex_shader;
+                entry->fragment = shader;
+            }
+            QueueBuild(entry);
+        }
+    }
+}
+
+id<MTLRenderPipelineState> PipelineCache::GetPipeline(const PipelineKey& key,
+                                                      const ShaderHandle& vertex,
+                                                      const ShaderHandle& fragment, bool wait) {
+    auto& entry = AddPipeline(key, vertex, fragment);
     if (entry->done.load(std::memory_order_acquire)) {
         return entry->state;
     }
@@ -706,13 +837,7 @@ id<MTLRenderPipelineState> PipelineCache::GetPipeline(const PipelineKey& key,
         BuildPipeline(*entry);
         return entry->state;
     }
-    if (!entry->queued) {
-        entry->queued = true;
-        workers->QueueWork([this, pipeline = entry] {
-            pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
-            BuildPipeline(*pipeline);
-        });
-    }
+    QueueBuild(entry);
 
     // Give the build a moment before the draw is skipped: with the binary archive most builds
     // finish within a couple of milliseconds. The waiting per frame is limited.
@@ -842,6 +967,15 @@ void PipelineCache::DumpShaders() {
 
 void PipelineCache::TickFrame() {
     frame_wait_us = 0;
+    if (++frames_since_universal >= 600) {
+        if (universal_draws != 0) {
+            LOG_INFO(Render, "Universal shader: drew {} times in the last {} frames, in place of a "
+                             "shader that was still being made",
+                     universal_draws, frames_since_universal);
+        }
+        universal_draws = 0;
+        frames_since_universal = 0;
+    }
     if (GetQualityOptions().dump_shaders && ++frames_since_dump >= 600) {
         frames_since_dump = 0;
         DumpShaders();
@@ -1089,6 +1223,7 @@ void PipelineCache::LoadDiskCache(u64 title_id_, const std::atomic_bool& stop_lo
     if (!disk_cache_open) {
         return;
     }
+    SCOPE_EXIT({ PrepareUniversalPipelines(); }); // (after the game's own ones)
     // The same header OpenDiskCache keeps. (They used to differ, which threw every cache away.)
     const CacheHeader expected = ExpectedCacheHeader(GetProfile(), fragment_quaternion_fix, VertexFastMath(),
                                                                accurate_mul);

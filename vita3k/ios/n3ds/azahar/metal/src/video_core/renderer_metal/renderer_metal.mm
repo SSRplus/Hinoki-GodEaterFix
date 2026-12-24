@@ -1723,6 +1723,33 @@ bool RendererMetal::UseFrameGeneration(const Layout::FramebufferLayout& layout) 
 
     AdaptFrameGeneration();
     const int size = FrameGenerationSize();
+    // The values are stored settings: 0 full, 1 half, 2 three eighths, 3 a quarter, 4 three
+    // quarters (added later, so it comes last).
+    constexpr std::array<f32, 5> all_scales{1.0f, 0.5f, 0.375f, 0.25f, 0.75f};
+    const bool changed =
+        layout.width != fg_layout_width || layout.height != fg_layout_height ||
+        screens.left != fg_screens.left || screens.top != fg_screens.top ||
+        screens.right != fg_screens.right || screens.bottom != fg_screens.bottom ||
+        size != fg_size || GetQualityOptions().frame_generation_metalfx != fg_metalfx;
+    if (changed && g_fg_hooks.load) {
+        // (the same sizes as below)
+        const f32 scale = all_scales[size];
+        const u32 width = static_cast<u32>(std::floor(layout.width * scale)) & ~15u;
+        const u32 height = static_cast<u32>(std::floor(layout.height * scale)) & ~15u;
+        if (width >= 64 && height >= 64) {
+            const auto fit = [](u32 length, u32 whole, u32 scaled) {
+                const f32 ratio = static_cast<f32>(scaled) / static_cast<f32>(whole);
+                const u32 value = static_cast<u32>(std::ceil(length * ratio));
+                return std::clamp((value + 15u) & ~15u, 64u, scaled);
+            };
+            if (!g_fg_hooks.load((__bridge void*)instance.GetDevice(),
+                                 fit(screens.GetWidth(), layout.width, width),
+                                 fit(screens.GetHeight(), layout.height, height))) {
+                fg_prev = -1; // the game's own frames until then
+                return false;
+            }
+        }
+    }
     if (layout.width != fg_layout_width || layout.height != fg_layout_height ||
         screens.left != fg_screens.left || screens.top != fg_screens.top ||
         screens.right != fg_screens.right || screens.bottom != fg_screens.bottom ||
@@ -1755,9 +1782,6 @@ bool RendererMetal::UseFrameGeneration(const Layout::FramebufferLayout& layout) 
         // of the work), and the made frame is scaled back up. Only the chosen size: when the
         // interpolation refuses it, frame generation stays off rather than picking another size.
         const auto round_up = [](u32 value) { return (value + 15u) & ~15u; };
-        // The values are stored settings: 0 full, 1 half, 2 three eighths, 3 a quarter, 4 three
-        // quarters (added later, so it comes last).
-        constexpr std::array<f32, 5> all_scales{1.0f, 0.5f, 0.375f, 0.25f, 0.75f};
         const std::array<f32, 1> scales{all_scales[size]};
         for (const f32 scale : scales) {
             if (scale <= 0.0f) {

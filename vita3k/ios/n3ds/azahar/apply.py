@@ -977,7 +977,8 @@ edit("src/video_core/CMakeLists.txt", "    shader/generator/glsl_shader_decompil
      "    shader/generator/glsl_shader_decompiler.h\n"
      "    # HINOKI: the Metal Shading Language generators (Neroli)\n"
      "    shader/generator/msl_shader_decompiler.cpp\n    shader/generator/msl_shader_decompiler.h\n"
-     "    shader/generator/msl_shader_gen.cpp\n    shader/generator/msl_shader_gen.h\n")
+     "    shader/generator/msl_shader_gen.cpp\n    shader/generator/msl_shader_gen.h\n"
+     "    shader/generator/msl_universal_shader.cpp\n    shader/generator/msl_universal_shader.h\n")
 METAL_CMAKE = r'''# HINOKI: the native Metal renderer (Neroli, GPLv3+)
 if (ENABLE_METAL)
     set(METAL_OBJCXX_SOURCES
@@ -1235,6 +1236,11 @@ edit(PC, """    // We cannot accelerate the draw, so load and execute the vertex
 
     // Draw emitted triangles.
     rasterizer->DrawTriangles();
+    if (accelerate_draw) {
+        // The GPU could have drawn it, and does the next time (the universal shader): what a strip leaves
+        // behind here must not keep the draws after it on the CPU
+        primitive_assembler.Reset();
+    }
     hinoki_cpu_ns.fetch_add(static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                                  std::chrono::steady_clock::now() - hinoki_start)
                                                  .count()),

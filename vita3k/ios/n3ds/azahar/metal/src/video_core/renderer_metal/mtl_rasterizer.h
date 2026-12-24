@@ -158,6 +158,8 @@ private:
         std::array<u8, sizeof(Pica::Shader::Generator::VSPicaUniformData)> pica_uniforms{};
     };
     EncoderCache encoder_cache;
+    /// The draw comes again with its vertices from the CPU, for the universal shader.
+    bool universal_repeat{};
 
     std::array<TextureBinding, 10> texture_bindings{};
     u64 bound_generation{~0ULL};

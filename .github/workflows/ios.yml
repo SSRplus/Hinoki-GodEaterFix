@@ -73,6 +73,9 @@ jobs:
     timeout-minutes: 150
 
     steps:
+      # (one submodule after the other took 100 seconds)
+      - run: git config --global submodule.fetchJobs 12
+
       - uses: actions/checkout@v7
         with:
           submodules: recursive
@@ -146,7 +149,9 @@ jobs:
         with:
           path: ${{ steps.ccache.outputs.dir }}
           key: ccache-ios-${{ steps.paths.outputs.image }}-${{ github.sha }}
-          restore-keys: ccache-ios-${{ steps.paths.outputs.image }}-
+          restore-keys: |
+            ccache-ios-${{ steps.paths.outputs.image }}-
+            ccache-ios-
 
       # The 3DS core (Azahar, vita3k/ios/n3ds/azahar) as a dynamic library, in this same job: a job of
       # its own waited for a second Mac (up to 5 minutes in the queue on every push). Rebuilt only when
@@ -165,8 +170,9 @@ jobs:
           path: artifacts-3ds
           key: core3ds-v1-${{ steps.core_key.outputs.hash }}
 
+      # (also when it isn't needed: GitHub drops what nobody asked for once the repository's 10 GB are full, and
+      # without it the 3DS core takes 16 minutes instead of 2 the next time something in it changes)
       - name: Restore the 3DS core's ccache
-        if: steps.core_built.outputs.cache-hit != 'true'
         uses: actions/cache/restore@v6
         with:
           path: ${{ steps.core_key.outputs.ccache_dir }}
@@ -190,14 +196,14 @@ jobs:
           ccache -s
 
       - name: Save the 3DS core's ccache
-        if: always() && steps.core_built.outputs.cache-hit != 'true'
+        if: always() && steps.core_built.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && github.ref_name != 'switch-core-test'
         uses: actions/cache/save@v6
         with:
           path: ${{ steps.core_key.outputs.ccache_dir }}
           key: ccache-azahar-v2-${{ github.sha }}
 
       - name: Save the built 3DS core
-        if: steps.core_built.outputs.cache-hit != 'true' && steps.core_build.outcome == 'success'
+        if: steps.core_built.outputs.cache-hit != 'true' && steps.core_build.outcome == 'success' && github.event_name != 'pull_request' && github.ref_name != 'switch-core-test'
         uses: actions/cache/save@v6
         with:
           path: artifacts-3ds
@@ -235,15 +241,17 @@ jobs:
           echo "::error::The 3DS core failed to build: this IPA has no 3DS support"
           exit 1
 
+      # Pull requests and scratch branches read the caches of main and leave none behind: theirs pushed the
+      # ones that matter out of the 10 GB a repository has
       - name: Save ccache
-        if: always()
+        if: always() && github.event_name != 'pull_request' && github.ref_name != 'switch-core-test'
         uses: actions/cache/save@v6
         with:
           path: ${{ steps.ccache.outputs.dir }}
           key: ccache-ios-${{ steps.paths.outputs.image }}-${{ github.sha }}
 
       - name: Save CMake check results
-        if: always()
+        if: always() && github.event_name != 'pull_request' && github.ref_name != 'switch-core-test'
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/cmake-checks

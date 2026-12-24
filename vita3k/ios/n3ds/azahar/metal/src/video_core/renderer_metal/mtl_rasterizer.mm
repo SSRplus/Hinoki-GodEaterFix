@@ -216,9 +216,11 @@ void RasterizerMetal::SyncFixedState(const Framebuffer& framebuffer, u64 fs_hash
 
 void RasterizerMetal::DrawTriangles() {
     if (vertex_batch.empty()) {
+        universal_repeat = false;
         return;
     }
     Draw();
+    universal_repeat = false;
     vertex_batch.clear();
 }
 
@@ -551,15 +553,44 @@ bool RasterizerMetal::Draw(HardwareDraw* hw_draw) {
         key.blend_enable = 0;
         fragment_used = nullptr;
     }
-    // With async shader compilation a draw whose pipeline is still being built is skipped, but
-    // small draws (fullscreen passes, UI quads) wait: skipping them is much more visible.
+    // A draw whose pipeline is not there yet is drawn with the universal shader, with its vertices
+    // shaded by the CPU, while its own is built behind the game. The few that cannot draw: with async
+    // shader compilation those are skipped, but small draws (fullscreen passes, UI quads) wait:
+    // skipping them is much more visible.
     const u32 draw_vertices =
         hw_draw ? regs.pipeline.num_vertices : static_cast<u32>(vertex_batch.size());
     if (GetQualityOptions().dump_shaders) {
         pipeline_cache.NoteShaderUse(vertex, fragment_used, draw_vertices);
     }
-    id<MTLRenderPipelineState> pipeline =
-        pipeline_cache.GetPipeline(key, vertex, fragment_used, draw_vertices <= 6);
+    const bool small = draw_vertices <= 6;
+    std::optional<MSL::UniversalDraw> universal;
+    bool known = false;
+    id<MTLRenderPipelineState> pipeline = pipeline_cache.FindPipeline(key, known);
+    if (!known) {
+        universal = pipeline_cache.UniversalDrawFor(regs, user_config, has_color, has_depth);
+        if (!universal && traits.no_fragment &&
+            Settings::values.async_shader_compilation.GetValue()) {
+            universal.emplace(); // (only the vertex program is missing)
+        }
+        id<MTLRenderPipelineState> stand_in =
+            universal ? pipeline_cache.GetUniversalPipeline(key, universal->writes_depth, small)
+                      : nil;
+        if (stand_in != nil && hw_draw) {
+            // The same draw comes again with the vertices from the CPU
+            pipeline_cache.QueuePipeline(key, vertex, fragment_used);
+            universal_repeat = true;
+            return false;
+        }
+        if (stand_in != nil) {
+            if (!universal_repeat) {
+                pipeline_cache.QueuePipeline(key, vertex, fragment_used);
+            }
+            pipeline = stand_in;
+        } else {
+            universal.reset();
+            pipeline = pipeline_cache.GetPipeline(key, vertex, fragment_used, small);
+        }
+    }
     if (pipeline == nil) {
         Stats().skipped.fetch_add(1, std::memory_order_relaxed);
         // Only a hole in a target the size of a screen makes a frame worth holding back; shadow
@@ -731,6 +762,11 @@ bool RasterizerMetal::Draw(HardwareDraw* hw_draw) {
     }
     vs_data_dirty = false;
     fs_data_dirty = false;
+    if (universal) {
+        [encoder setFragmentBytes:&universal->config
+                           length:sizeof(universal->config)
+                          atIndex:MSL::FS_BUFFER_UNIVERSAL];
+    }
 
     for (u32 slot = 0; slot < texture_bindings.size(); slot++) {
         id<MTLTexture> texture = texture_bindings[slot].texture;
