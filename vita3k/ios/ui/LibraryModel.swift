@@ -645,12 +645,13 @@ final class LibraryModel: ObservableObject {
             let failed = SwitchCatalog.remember(switchFiles)
             reload()
             let added = apps.filter { $0.isSwitch && !before.contains($0.path) && switchFiles.map(\.path).contains($0.path) }
-            var message = added.count == 1 ? "Imported \(added[0].title) into LiveArea." : "Imported \(added.count) Switch games into LiveArea."
+            var message = added.isEmpty ? "" : added.count == 1 ? String(format: L("Imported %@ into LiveArea."), added[0].title)
+                : String(format: L("Imported %lld Switch games into LiveArea."), added.count)
             let existing = switchFiles.count - failed - added.count
-            if existing > 0 { message += " Already in your library: \(existing)." }
-            if failed > 0 { message += " Could not access \(failed) file(s). Make sure they are downloaded and readable in Files." }
-            if !added.isEmpty { message += " Keep the original game files in place." }
-            lastMessage = message
+            if existing > 0 { message += " " + String(format: L("Already in your library: %lld."), existing) }
+            if failed > 0 { message += " " + String(format: L("Files that could not be read: %lld. Make sure they are downloaded and readable in Files."), failed) }
+            if !added.isEmpty { message += " " + L("Keep the original game files in place.") }
+            lastMessage = message.trimmingCharacters(in: .whitespaces)
         }
         let urls = urls.filter { !SwitchCatalog.isGame($0) }
         if urls.isEmpty { return }

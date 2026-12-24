@@ -1493,8 +1493,8 @@ struct PerformanceOverlaySettings: View {
                             set: { UserDefaults.standard.set($0, forKey: "v3k.hud.\(item.key)"); refresh.toggle() }
                         )) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(item.title)
-                                Text(item.detail).font(.caption).foregroundStyle(.secondary)
+                                Text(L(item.title))
+                                Text(L(item.detail)).font(.caption).foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -1668,8 +1668,9 @@ struct EdenHost: UIViewControllerRepresentable {
                 let overrides = prefs.dictionary(forKey: key) as? [String:String] ?? [:]
                 func option(_ title: String, _ icon: String, _ name: String, _ values: [String], _ labels: [String]) {
                     let index = values.firstIndex(of: overrides[name] ?? "") ?? 0
+                    let labels = labels.map { L($0) }
                     result.append(Item(symbol: icon, title: L(title), section: .performance,
-                                       value: labels[index] + " · next boot", choices: labels, selectedChoice: index, choose: { i in
+                                       value: labels[index] + " · " + L("next boot"), choices: labels, selectedChoice: index, choose: { i in
                         var saved = prefs.dictionary(forKey: key) as? [String:String] ?? [:]
                         saved[name] = i == 0 ? nil : values[i]
                         prefs.set(saved, forKey: key)
@@ -1680,8 +1681,8 @@ struct EdenHost: UIViewControllerRepresentable {
                 for (label, symbol, setting) in [("MetalFX", "sparkles", "eden_fx"), ("Frame generation", "film", "eden_fg"),
                                                  ("High accuracy", "scope", "eden_accurate")] {
                     if protected && setting == "eden_accurate" {
-                        result.append(Item(symbol: "lock.fill", title: "High accuracy", active: true, enabled: false,
-                                           section: .performance, value: "Game fix", action: {}))
+                        result.append(Item(symbol: "lock.fill", title: L("High accuracy"), active: true, enabled: false,
+                                           section: .performance, value: L("Game fix"), action: {}))
                     } else {
                         option(label, symbol, setting, ["","1","0"], ["Default","On","Off"])
                     }
@@ -1774,7 +1775,7 @@ private struct SwitchOptionRow: View {
     let key: String
     @Binding var values: [String: String]
     var body: some View {
-        Picker(title, selection: Binding(get: { values[key] ?? "" }, set: { value in
+        Picker(L(title), selection: Binding(get: { values[key] ?? "" }, set: { value in
             values[key] = value.isEmpty ? nil : value
         })) {
             Text("Default").tag("")

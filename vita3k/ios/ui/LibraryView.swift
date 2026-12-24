@@ -403,7 +403,8 @@ struct LibraryView: View {
                    presenting: model.interruptedResume) { offer in
                 Button("Resume") {
                     model.interruptedResume = nil
-                    requestLaunch(offer.app, stateSlot: offer.checkpoint.index)
+                    // (as it was: a safe start would leave the checkpoint out. Crash Guard asks if it crashes again)
+                    requestLaunch(offer.app, stateSlot: offer.checkpoint.index, safe: false)
                 }
                 Button("Not now", role: .cancel) { model.interruptedResume = nil }
             } message: { offer in
@@ -498,15 +499,15 @@ struct LibraryView: View {
         }
     }
 
-    private func requestLaunch(_ app: GameApp, stateSlot: Int? = nil, skipMods: Bool = false) {
+    private func requestLaunch(_ app: GameApp, stateSlot: Int? = nil, skipMods: Bool = false, safe: Bool? = nil) {
         if app.isSwitch { model.reloadJIT() } else { model.reload() }
         if model.jitEnabled {
-            model.launch(app, stateSlot: stateSlot, skipMods: skipMods)
+            model.launch(app, stateSlot: stateSlot, skipMods: skipMods, safe: safe)
         } else if model.jitCanRequest {
             model.setUpJIT { ready in
                 if ready || app.is3DS {
                     // 3DS without JIT: Azahar's interpreter (slow, but it plays)
-                    model.launch(app, stateSlot: stateSlot, skipMods: skipMods)
+                    model.launch(app, stateSlot: stateSlot, skipMods: skipMods, safe: safe)
                 } else {
                     pendingLaunch = app
                 }

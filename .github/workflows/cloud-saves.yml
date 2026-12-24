@@ -7,6 +7,7 @@ on:
     paths:
       - 'vita3k/ios/ui/**'
       - '.ci/tests/cloud_saves.swift'
+      - '.ci/tests/crash_guard.swift'
       - '.github/workflows/cloud-saves.yml'
   workflow_dispatch:
 
@@ -22,6 +23,8 @@ jobs:
       - run: |
           xcrun swiftc -swift-version 5 -parse-as-library vita3k/ios/ui/CloudSync.swift .ci/tests/cloud_saves.swift -o /tmp/cloud
           /tmp/cloud
+          xcrun swiftc -swift-version 5 -parse-as-library vita3k/ios/ui/CrashGuard.swift .ci/tests/crash_guard.swift -o /tmp/guard
+          /tmp/guard
       - if: always()
         run: |
           xcrun --sdk iphonesimulator swiftc -typecheck -target arm64-apple-ios15.0-simulator -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \

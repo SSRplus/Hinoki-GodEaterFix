@@ -129,12 +129,12 @@ struct SetupCheckView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Image(systemName: icon).foregroundStyle(color)
-                            Text(item.title)
+                            Text(L(item.title))
                             Spacer()
-                            Text(item.value).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+                            Text(L(item.value)).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
                         }
                         if !item.fix.isEmpty {
-                            Text(item.fix)
+                            Text(L(item.fix))
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)

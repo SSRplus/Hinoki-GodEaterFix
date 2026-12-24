@@ -28,6 +28,19 @@ enum CrashGuard {
 
     private static var heartbeat: Timer?
 
+    /// The game that ran when the app was last closed, until it's known whether it crashed
+    private static var last: (titleId: String, early: Bool)?
+
+    /// Hinoki was opened. Taken out of the way at once: the crash report is only read a little later, when a new
+    /// game may be running, and a game that was swiped away must not be blamed for a later crash
+    static func appOpened() {
+        let defaults = UserDefaults.standard
+        guard let titleId = defaults.string(forKey: runningKey) else { return }
+        let started = defaults.double(forKey: startedKey)
+        last = (titleId, started > 0 && defaults.double(forKey: aliveKey) - started < 60)
+        defaults.removeObject(forKey: runningKey)
+    }
+
     /// A PS Vita or Switch game starts
     static func gameStarted(_ titleId: String) {
         let defaults = UserDefaults.standard
@@ -54,18 +67,14 @@ enum CrashGuard {
 
     /// A crash report of the last session was found: the game that was running then crashed
     static func noteCrash() {
-        let defaults = UserDefaults.standard
-        guard let titleId = defaults.string(forKey: runningKey) else { return }
-        defaults.removeObject(forKey: runningKey)
-        let started = defaults.double(forKey: startedKey)
-        let alive = defaults.double(forKey: aliveKey)
-        let early = started > 0 && alive - started < 60
+        guard let (titleId, early) = last else { return }
+        last = nil
         var crash = pending(titleId) ?? Crash(count: 0, at: Date(), early: early)
         crash.count += 1
         crash.at = Date()
         crash.early = early
         if let data = try? JSONEncoder().encode(crash) {
-            defaults.set(data, forKey: crashKey(titleId))
+            UserDefaults.standard.set(data, forKey: crashKey(titleId))
         }
         v3k_log_ui("Crash Guard: \(titleId) crashed (\(early ? "while starting" : "while playing"), \(crash.count) in a row)")
     }

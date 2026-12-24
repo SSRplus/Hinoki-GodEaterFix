@@ -14,6 +14,17 @@ enum SaveStates {
     static let quickSlot = 7
     private static let resumeSlots = [8, 9]
     @MainActor private static var writing = false
+    /// The file of an automatic checkpoint is being written while the game runs on
+    @MainActor private static var writingBehind = false
+
+    /// A save or load the player asks for waits for that file (a few seconds at most) instead of failing:
+    /// pausing starts such a checkpoint, and Save & Quit is often the next thing chosen
+    @MainActor
+    private static func whenFree(_ since: TimeInterval = ProcessInfo.processInfo.systemUptime, _ action: @escaping @MainActor () -> Void) {
+        if ProcessInfo.processInfo.systemUptime - since > 30 { writingBehind = false } // (it says so then)
+        guard writingBehind else { return action() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { MainActor.assumeIsolated { whenFree(since, action) } }
+    }
 
     struct Info: Decodable {
         let titleId: String
@@ -106,7 +117,8 @@ enum SaveStates {
 
     @MainActor
     static func saveCheckpoint(_ titleId: String, done: @escaping (String?) -> Void) {
-        save(titleId, slot: checkpointOrder(titleId: titleId).last?.index ?? 8, done: done)
+        // (which of the two is the older one is only known when the last one is complete)
+        whenFree { save(titleId, slot: checkpointOrder(titleId: titleId).last?.index ?? 8, done: done) }
     }
 
     private final class CapturedBox {
@@ -126,6 +138,7 @@ enum SaveStates {
             return
         }
         writing = true
+        writingBehind = true
         let file = path(titleId, slot: checkpointOrder(titleId: titleId).last?.index ?? 8)
         let buildName = build
         let box = CapturedBox { DispatchQueue.main.async { MainActor.assumeIsolated { captured() } } }
@@ -136,6 +149,7 @@ enum SaveStates {
                 v3k_savestate_discard_prepared()
                 DispatchQueue.main.async {
                     writing = false
+                    writingBehind = false
                     done(L("The state couldn't be saved."))
                 }
                 return
@@ -154,6 +168,7 @@ enum SaveStates {
             if let message { v3k_free_string(message) }
             DispatchQueue.main.async {
                 writing = false
+                writingBehind = false
                 done(error)
             }
         }
@@ -168,6 +183,7 @@ enum SaveStates {
     /// Saves the running game into a slot, off the main thread; done gets nil or why it failed
     @MainActor
     static func save(_ titleId: String, slot: Int, done: @escaping (String?) -> Void) {
+        if writingBehind { return whenFree { save(titleId, slot: slot, done: done) } }
         guard !writing, !v3k_savestate_busy() else {
             done(L("A save state operation is already running."))
             return
@@ -194,6 +210,9 @@ enum SaveStates {
     @MainActor
     static func loadNow(_ titleId: String, slot: Int, preserveUndo: Bool = true,
                         undoFailed: ((String) -> Void)? = nil, failed: @escaping (String) -> Void) {
+        if writingBehind {
+            return whenFree { loadNow(titleId, slot: slot, preserveUndo: preserveUndo, undoFailed: undoFailed, failed: failed) }
+        }
         let target = path(titleId, slot: slot)
         guard let state = info(atPath: target), state.titleId == titleId,
               state.appVersion == VitaSession.appVersion else {

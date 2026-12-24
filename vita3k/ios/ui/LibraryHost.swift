@@ -37,7 +37,7 @@ enum LibraryHost {
         InstantReplay.shared.gameEnded()
         DualSenseExtras.shared.gameEnded()
         HinokiHandoff.stopped()
-        CrashGuard.gameEnded()
+        if hasShown { CrashGuard.gameEnded() } else { CrashGuard.appOpened() }
         LiveTranslator.shared.stop()
         if window == nil {
             let newWindow: UIWindow

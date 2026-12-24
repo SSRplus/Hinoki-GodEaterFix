@@ -837,6 +837,18 @@ HOME at 42. **What each fix does on a phone is not known yet**; the causes are f
   cache was thrown out (99% misses). Those runs save none now, and every run asks for the 3DS core's. Caches belong to a branch:
   only those of `main` are seen everywhere, so work on `main` or branches from it. Never cancel the first run after a big change.
 
+### 2.35 Release candidate review (24 December 2026)
+
+- **Crash Guard never worked** (since 15 December): `LibraryHost.show()` called `CrashGuard.gameEnded()` at the first show of a launch too, which
+  removed the game that had been running before `checkForCrashReport` read the report. The first show calls `appOpened()` now, which puts it aside.
+  Test: `.ci/tests/crash_guard.swift` (part of the "Cloud saves" workflow).
+- **Save & Quit, Quick save and Load said "already running"** while an automatic checkpoint was being written behind the game (since pull request
+  27: pausing starts one). They wait for it now (`SaveStates.whenFree`).
+- Resuming from the offered checkpoint does not also ask about a safe start, which would have left the checkpoint out.
+- 141 texts (Switch screens, 3DS files, performance overlay, mods) were still English in the other seven languages. Titles passed on as a
+  `String` need `L()`: `Text(item.title)` and `Picker(title, ...)` are not looked up by themselves. Left: most of the credits, and in
+  `.ci/eden/Play.swift` the titles of `SwitchOptionRow` (changing it means building the whole Switch core).
+
 ## 3. New lessons (do not repeat)
 
 - **nx-hbmenu does not use the GPU.** The rounds of 2.24 and 2.25 tested starting, closing and the display, not one
