@@ -1852,7 +1852,7 @@ struct SwitchGameSettings: View {
                     finish()
                     model.launchRequested = game
                 }
-                Section("LiveArea") {
+                Section("Name & icon") {
                     TextField("Game name", text: $name).autocorrectionDisabled()
                     Button("Rename & change icon") { artwork = true }
                     Text(URL(fileURLWithPath: game.path).lastPathComponent).font(.caption).foregroundStyle(.secondary)
