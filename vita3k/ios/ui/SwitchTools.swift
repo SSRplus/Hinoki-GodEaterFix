@@ -122,8 +122,12 @@ enum SwitchTools {
     }
 
     /// The core starts every game at its normal speed, also one picked in the HOME Menu
-    static let newGame = NotificationCenter.default.addObserver(forName: Notification.Name("HinokiSwitchPlayback"), object: nil, queue: .main) { _ in
-        MainActor.assumeIsolated { speed = 100 }
+    static let newGame = NotificationCenter.default.addObserver(forName: Notification.Name("HinokiSwitchPlayback"), object: nil, queue: .main) { note in
+        let starts = (note.object as? NSNumber)?.boolValue ?? false
+        MainActor.assumeIsolated {
+            speed = 100
+            if !starts { LiveTranslator.shared.stop() }
+        }
     }
 
     /// The view on top of a window, for what has to stay when the menu closes
@@ -137,7 +141,11 @@ enum SwitchTools {
 
     private static var rates: NSObjectProtocol?
 
+    /// A game was started from the library, and the library hasn't cleaned up after it yet
+    private(set) static var playing = false
+
     static func started(_ game: GameApp) {
+        playing = true
         speed = 100
         SessionRecap.shared.start(titleId: game.titleId, title: game.title, is3DS: false, system: "switch")
         InstantReplay.shared.gameStarted()
@@ -148,8 +156,13 @@ enum SwitchTools {
         }
     }
 
-    /// Back in the library (may be called more than once)
+    /// Back in the library. Only the first call counts: the next game may be running at the second
     static func ended(_ model: LibraryModel) {
+        guard playing else { return }
+        playing = false
+        MenuMusic.shared.switchPlayback(false)
+        CrashGuard.gameEnded()
+        defer { model.reload() }
         LiveTranslator.shared.stop()
         InstantReplay.shared.gameEnded()
         shownNote?.removeFromSuperview()

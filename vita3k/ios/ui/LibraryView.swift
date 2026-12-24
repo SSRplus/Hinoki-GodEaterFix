@@ -313,9 +313,6 @@ struct LibraryView: View {
             }
             .fullScreenCover(item: $model.switchLaunch, onDismiss: {
                 SwitchTools.ended(model)
-                MenuMusic.shared.switchPlayback(false)
-                CrashGuard.gameEnded()
-                model.reload()
             }) { game in
                 EdenHost(game: game)
                     .ignoresSafeArea()
@@ -326,9 +323,6 @@ struct LibraryView: View {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                             guard model.switchLaunch == nil else { return }
                             SwitchTools.ended(model)
-                            MenuMusic.shared.switchPlayback(false)
-                            CrashGuard.gameEnded()
-                            model.reload()
                         }
                     }
             }
