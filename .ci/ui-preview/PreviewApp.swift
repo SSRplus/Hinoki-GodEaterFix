@@ -47,7 +47,7 @@ struct PreviewApp: App {
     }
 
     /// Upright scenarios turn the simulator's window to portrait (the rest stay landscape)
-    private var portrait: Bool { scenario.hasPrefix("n3ds-portrait") || scenario.hasPrefix("setup") }
+    private var portrait: Bool { scenario.hasPrefix("n3ds-portrait") || scenario.hasPrefix("setup") || scenario.hasPrefix("switch") }
 
     var body: some Scene {
         WindowGroup {
@@ -74,6 +74,20 @@ struct PreviewApp: App {
             } else if scenario.hasPrefix("setup") {
                 // The first-run setup guide ("setup:<step>")
                 SetupGuideView(startAt: Int(scenario.split(separator: ":").last ?? "") ?? 0).environmentObject(model)
+            } else if scenario == "menu:switch" {
+                // the quick menu over a Switch game (the core itself isn't in this app)
+                EdenHost(game: nil).ignoresSafeArea().onAppear {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                        guard let window = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first else { return }
+                        let command: (String) -> Void = { _ in }
+                        NotificationCenter.default.post(name: Notification.Name("HinokiSwitchQuickMenu"), object: window, userInfo: [
+                            "command": command, "profile": "NX00000000000000AA", "title": "Kite Island", "started": Date().addingTimeInterval(-900),
+                            "fps": "60 FPS", "pads": "1"])
+                    }
+                }
+            } else if scenario.hasPrefix("switch") {
+                // A Switch game's page ("switch:end" scrolled down), its updates and DLC, and its cheats
+                SwitchPagePreview(part: String(scenario.split(separator: ":").dropFirst().first ?? "")).environmentObject(model)
             } else if scenario == "deadzones" {
                 // Settings › Controls › Stick dead zones
                 CompatNavigationStack { StickDeadZoneView() }
@@ -201,4 +215,54 @@ struct VitaPadPreview: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UIView, context: Context) {}
+}
+
+/// A made-up Switch game with an update, DLC, cheats and a save
+struct SwitchPagePreview: View {
+    let part: String
+    private let game: GameApp
+
+    init(part: String) {
+        self.part = part
+        let id = "NX00000000000000AA", title = "0100ABCDE0010000", files = FileManager.default
+        let folder = SwitchFolders.root.appendingPathComponent("roms", isDirectory: true)
+        try? files.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("Kite Island [\(title)].nsp")
+        try? Data(count: 3_000_000).write(to: file)
+        SwitchAddons.removeAll(id)
+        let addons = SwitchAddons.folder(id)
+        try? files.createDirectory(at: addons, withIntermediateDirectories: true)
+        try? Data(count: 900_000).write(to: addons.appendingPathComponent("Kite Island [0100ABCDE0010800][v131072].nsp"))
+        try? Data(count: 400_000).write(to: addons.appendingPathComponent("Kite Island Winter Pack [0100ABCDE0011001][v0].nsp"))
+        try? SwitchCheats.save(SwitchCheats.parse("[Infinite hearts]\n04000000 00123456 00000063\n\n[All kites]\n04000000 00123460 00000001\n", name: "Cheats"), for: id)
+        let save = SwitchFolders.root.appendingPathComponent("nand/user/save/0000000000000000/\(String(repeating: "A", count: 32))/\(title)")
+        try? files.createDirectory(at: save, withIntermediateDirectories: true)
+        try? Data(count: 20_000).write(to: save.appendingPathComponent("save.dat"))
+        game = GameApp(titleId: id, title: "Kite Island", version: "", category: "switch", iconPath: "", path: file.path,
+                       lastPlayed: Int64(Date().timeIntervalSince1970) - 7200, playTime: 9_000, customConfig: false, compat: -1, compatIssue: 0)
+    }
+
+    var body: some View {
+        Group {
+            switch part {
+            case "addons": CompatNavigationStack { SwitchAddonsView(game: game) }
+            case "cheats": CompatNavigationStack { SwitchCheatsView(game: game) }
+            default: SwitchGameSettings(game: game)
+            }
+        }
+        .onAppear {
+            guard part == "end" else { return }
+            for delay in [2.0, 3.0] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    guard let window = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first, let list = Self.list(in: window) else { return }
+                    list.setContentOffset(CGPoint(x: 0, y: max(0, list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom)), animated: false)
+                }
+            }
+        }
+    }
+
+    private static func list(in view: UIView) -> UIScrollView? {
+        if let list = view as? UIScrollView, list.contentSize.height > list.bounds.height { return list }
+        return view.subviews.lazy.compactMap { Self.list(in: $0) }.first
+    }
 }
