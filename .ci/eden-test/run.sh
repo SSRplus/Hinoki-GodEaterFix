@@ -190,6 +190,19 @@ curl -fLsS -o "$games/jksv.nro" https://github.com/J-D-K/JKSV/releases/latest/do
 menu="$program"
 export ROUNDS=16 SECONDS_EACH=4
 try menu HK_X=1
+# Files that are no updates, or were cut off, beside a game
+mkdir -p addons/sub; printf 'not a package' > addons/broken.nsp; : > addons/empty.nsp; : > addons/empty.xci
+python3 - <<'PY'
+import struct, os
+name = b"0100152000022000.cnmt.nca\0"
+open("addons/cut.nsp", "wb").write(b"PFS0" + struct.pack("<III", 1, 32, 0) + struct.pack("<QQII", 0, 1 << 30, 0, 0) + name.ljust(32, b"\0"))
+open("addons/sub/many.nsp", "wb").write(b"PFS0" + struct.pack("<III", 0xffffffff, 0xffffffff, 0) + os.urandom(4096))
+open("addons/random.xci", "wb").write(os.urandom(1 << 20))
+PY
+ROUNDS=4 try addons HK_ADDONS="$PWD/addons"
+grep -h "Updates and DLC" -r data addons.log | tail -1 || true
+ROUNDS=8 try percent HK_PERCENT=200
+grep "SPEED" percent.log || failed=1
 program="$games/ftpd.nro"
 ROUNDS=30 try deko HK_X=1
 try deko-junk MallocPreScribble=1 MallocScribble=1

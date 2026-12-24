@@ -63,6 +63,13 @@ enum ScreenTranslator {
         wait(for: url, tries: 30)
     }
 
+    /// A Switch game: its picture is taken here, over the open game menu, which holds the game
+    static func startSwitch(message: @escaping (String) -> Void) {
+        guard pending == nil else { return }
+        guard let image = SwitchTools.picture(), let picture = image.cgImage else { return message(L("Couldn't read the screen")) }
+        recognize(picture) { lines in present(image: image, lines: lines) }
+    }
+
     private static func wait(for url: URL, tries: Int) {
         if FileManager.default.fileExists(atPath: url.path) {
             frameReady(url.path)
@@ -284,6 +291,7 @@ final class LiveTranslator: ObservableObject {
     @Published private(set) var running = false
 
     private var is3DS = false
+    private var isSwitch = false
     private var timer: Timer?
     private var waiting = false
     private var host: UIView?
@@ -295,7 +303,7 @@ final class LiveTranslator: ObservableObject {
     }
 
     /// Starts or stops; `in view` is the game's view (the captions go over its bottom edge)
-    func toggle(in view: UIView, is3DS: Bool, message: (String) -> Void) {
+    func toggle(in view: UIView, is3DS: Bool, isSwitch: Bool = false, message: (String) -> Void) {
         if running {
             stop()
             message(L("Live translation off"))
@@ -306,6 +314,7 @@ final class LiveTranslator: ObservableObject {
             return
         }
         self.is3DS = is3DS
+        self.isSwitch = isSwitch
         running = true
         source = []
         translated = []
@@ -354,7 +363,9 @@ final class LiveTranslator: ObservableObject {
         guard running, !waiting, !ScreenTranslator.busy else { return }
         waiting = true
         waitingSince = Date()
-        if is3DS {
+        if isSwitch {
+            if let picture = SwitchTools.picture(width: 1280)?.cgImage { read(picture) } else { waiting = false }
+        } else if is3DS {
             try? FileManager.default.removeItem(at: captureURL)
             v3k_n3ds_set_setting("translate_capture", captureURL.path)
             poll(tries: 20)
@@ -376,7 +387,7 @@ final class LiveTranslator: ObservableObject {
 
     /// A Vita capture while live translation waits for one
     func takeCapture(_ path: String?) -> Bool {
-        guard running, waiting, !is3DS else { return false }
+        guard running, waiting, !is3DS, !isSwitch else { return false }
         // Translate screen asked meanwhile: the picture is its (live translation reads the next one)
         if ScreenTranslator.busy {
             waiting = false
@@ -391,6 +402,10 @@ final class LiveTranslator: ObservableObject {
             waiting = false
             return
         }
+        read(image)
+    }
+
+    private func read(_ image: CGImage) {
         ScreenTranslator.recognize(image) { [weak self] lines in
             guard let self else { return }
             self.waiting = false

@@ -4643,3 +4643,57 @@ for name in ["window", "library", "system"]:
     edit(core, f'    LOG_WARNING(Frontend, "Closing: {name} gone");\n', f'    LOG_WARNING(Frontend, "Closing: {name} gone");\n    Common::Log::Stop();\n')
 # The first line about the speed had nothing to compare with
 edit(tex, "    hk_longest.Picture();\n", "    hk_longest.Picture();\n    if (frame_tick == 30) HKReport(frame_tick);\n")
+
+# ================ 24 December: updates and DLC, cheats, game speed, motion ================
+# Updates and DLC of the game being played: files in a folder of its own, which the core reads by itself
+edit(core, 'extern "C" void HKReleaseLibrary();', 'extern "C" void HKReleaseLibrary();\nextern "C" const char* HKAddonFolder();')
+edit(core, "    g_system->SetFilesystem(boot_fs);         // core.h:340\n", """    Settings::values.external_content_dirs.clear();
+    const char* addons = HKAddonFolder();
+    if (addons && !path.ends_with(".applet")) Settings::values.external_content_dirs.push_back(addons);
+    g_system->SetFilesystem(boot_fs);         // core.h:340
+""")
+edit(core, "    g_system->GetUserChannel().clear(); // core.h:426\n", """    if (const auto* extra = g_system->GetFileSystemController().GetExternalContentProvider(); addons && extra) {
+        LOG_WARNING(Frontend, "Updates and DLC: {} parts of updates, {} parts of DLC",
+                    extra->ListEntriesFilter(FileSys::TitleType::Update, std::nullopt, std::nullopt).size(),
+                    extra->ListEntriesFilter(FileSys::TitleType::AOC, std::nullopt, std::nullopt).size());
+    }
+    g_system->GetUserChannel().clear(); // core.h:426
+""")
+# A list of cheats without a build ID in its name was given to every program of the game, and the last one won: the
+# addresses of cheats count from "main"
+edit(Path("src/core/loader/nso.cpp"), "        const auto cheats = pm->CreateCheatList(nso_header.build_id);\n",
+     "        const auto cheats = name == \"main\" ? pm->CreateCheatList(nso_header.build_id) : std::vector<Core::Memory::CheatEntry>{};\n"
+     "        if (!cheats.empty()) LOG_WARNING(Loader, \"Cheats: {} entries\", cheats.size());\n")
+# Game speed, in percent, while the game runs. 0: as fast as possible
+edit(core, 'unsigned long long HKSourceFrames() {', '''void HKSetSpeed(unsigned percent) {
+    Settings::values.current_speed_mode.SetValue(Settings::SpeedMode::Standard);
+    Settings::values.speed_limit.SetValue(static_cast<u16>(percent ? std::min(percent, 1000u) : 100u));
+    Settings::values.use_speed_limit.SetValue(percent != 0);
+}
+unsigned long long HKSourceFrames() {''')
+edit(core, '    Settings::values.use_speed_limit.SetValue(ReadBoolOption("eden_speed_limit", true));', '''    Settings::values.speed_limit.SetValue(100);
+    Settings::values.use_speed_limit.SetValue(ReadBoolOption("eden_speed_limit", true));''')
+# Motion. The core wants gravity and turning in one frame: x right, y up on the screen, z out of it, so lying flat is
+# (0, 0, -1). Two of its own frontends agree on it (sdl_driver.cpp, EmulationActivity.kt). A controller's acceleration
+# has y and z swapped against that (SDL_mfijoystick.m); its turning has not. It was passed on with the wrong axes.
+edit(bridge, '''        atomic_store(&hkSensors[0], (float)-a.x);
+        atomic_store(&hkSensors[1], (float)-a.y);
+        atomic_store(&hkSensors[2], (float)-a.z);
+''', '''        atomic_store(&hkSensors[0], (float)a.x);
+        atomic_store(&hkSensors[1], (float)-a.z);
+        atomic_store(&hkSensors[2], (float)a.y);
+''')
+edit(bridge, 'static _Atomic float hkSensors[6] = {0,0,1,0,0,0};', 'static _Atomic float hkSensors[6] = {0,0,-1,0,0,0};\nvoid HKSensors(const float *six) { for (int i=0; i<6; ++i) atomic_store(&hkSensors[i], six[i]); }')
+edit(bridge, 'atomic_store(&hkSensors[i], i == 2 ? 1.f : 0.f);', 'atomic_store(&hkSensors[i], i == 2 ? -1.f : 0.f);')
+header.write_text(header.read_text() + "void HKPhoneMotion(bool);\n")
+# (without a controller that has motion sensors the phone's own can be used)
+edit(hw, '''            HKMotion(Unmanaged.passUnretained(motion).toOpaque(), SwitchBindings.motion && !interrupted && !HKMenuOpen() && HKPromptID() == 0)
+        }
+''', '''            HKPhoneMotion(false)
+            HKMotion(Unmanaged.passUnretained(motion).toOpaque(), SwitchBindings.motion && !interrupted && !HKMenuOpen() && HKPromptID() == 0)
+        } else {
+            HKPhoneMotion(started && UserDefaults.standard.bool(forKey: "switch.phoneMotion") && !interrupted && !HKMenuOpen() && HKPromptID() == 0)
+        }
+''')
+edit(hw, "        EdenInputMixer.shared.release(.hardware)\n        setAttached(false)\n", "        EdenInputMixer.shared.release(.hardware)\n        setAttached(false)\n        updateMotion()\n")
+edit(hw, "        guard !started else { return }\n        started = true\n", "        guard !started else { return }\n        started = true\n        updateMotion()\n")

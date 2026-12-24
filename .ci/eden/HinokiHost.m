@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import "HinokiHost.h"
+#import <CoreMotion/CoreMotion.h>
 #import <pthread.h>
 
 static const HinokiEdenHost *host;
@@ -383,6 +384,59 @@ void HKUseMods(const char *gameID) {
 }
 const char *HKModFolder(void) { return modFolder[0] ? modFolder : NULL; }
 
+// Its updates and DLC: Eden/addons/<library id>/ (SwitchContent.swift)
+static char addonFolder[1024];
+static void HKUseAddons(const char *gameID) {
+    addonFolder[0] = 0;
+    if (!gameID || !*gameID || strchr(gameID, '/')) return;
+    NSURL *root = [[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask] firstObject];
+    NSString *path = [root.path stringByAppendingFormat:@"/Eden/addons/%s", gameID];
+    if ([NSFileManager.defaultManager contentsOfDirectoryAtPath:path error:nil].count)
+        strlcpy(addonFolder, path.fileSystemRepresentation, sizeof addonFolder);
+}
+const char *HKAddonFolder(void) { return addonFolder[0] ? addonFolder : NULL; }
+
+// The game menu's speed
+extern void HKSetSpeed(unsigned percent);
+__attribute__((constructor)) static void HKWatchSpeed(void) {
+    [NSNotificationCenter.defaultCenter addObserverForName:@"HinokiSwitchSpeed" object:nil queue:nil usingBlock:^(NSNotification *note) {
+        if ([note.object isKindOfClass:NSNumber.class]) HKSetSpeed([note.object unsignedIntValue]);
+    }];
+}
+
+// The phone's own motion sensors, turned with the screen: x right, y up on the screen, z out of it. Main thread only.
+extern void HKSensors(const float *six);
+void HKPhoneMotion(bool wanted) {
+    static CMMotionManager *manager;
+    if (!wanted) {
+        if (!manager.deviceMotionActive) return;
+        [manager stopDeviceMotionUpdates];
+        const float still[6] = {0, 0, -1, 0, 0, 0};
+        HKSensors(still);
+        return;
+    }
+    if (!manager) manager = [CMMotionManager new];
+    if (!manager.deviceMotionAvailable || manager.deviceMotionActive) return;
+    manager.deviceMotionUpdateInterval = 1.0 / 60;
+    [manager startDeviceMotionUpdatesToQueue:NSOperationQueue.mainQueue withHandler:^(CMDeviceMotion *data, NSError *error) {
+        if (!data || !manager.deviceMotionActive) return;
+        UIInterfaceOrientation screen = UIInterfaceOrientationLandscapeRight;
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes)
+            if ([scene isKindOfClass:UIWindowScene.class]) { screen = ((UIWindowScene *)scene).interfaceOrientation; break; }
+        const double x = data.gravity.x + data.userAcceleration.x, y = data.gravity.y + data.userAcceleration.y;
+        const double z = data.gravity.z + data.userAcceleration.z;
+        const CMRotationRate r = data.rotationRate;
+        // Where the screen's right and top are on the phone
+        double c = 1, s = 0;
+        if (screen == UIInterfaceOrientationLandscapeRight) { c = 0; s = -1; }      // its top is on the left
+        else if (screen == UIInterfaceOrientationLandscapeLeft) { c = 0; s = 1; }   // its top is on the right
+        else if (screen == UIInterfaceOrientationPortraitUpsideDown) c = -1;
+        const float six[6] = {(float)(c * x + s * y), (float)(c * y - s * x), (float)z,
+                              (float)(c * r.x + s * r.y), (float)(c * r.y - s * r.x), (float)r.z};
+        HKSensors(six);
+    }];
+}
+
 // What the core found out: the mod library matches games by it
 static NSString *playing;
 void HKRememberProgram(unsigned long long program) {
@@ -395,4 +449,5 @@ void HKRememberProgram(unsigned long long program) {
 void HKNowPlaying(const char *gameID) {
     playing = gameID ? [NSString stringWithUTF8String:gameID] : nil;
     HKUseMods(gameID);
+    HKUseAddons(gameID);
 }

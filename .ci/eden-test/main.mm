@@ -30,6 +30,7 @@ extern "C" {
 void HKTestLibrary(const char*);
 void HKTestHome();
 void HKPauseGuest(bool);
+void HKSetSpeed(unsigned);
 unsigned long long HKSourceFrames(void);
 bool HKPoolMode() { return false; }
 bool HKReady() { return true; }
@@ -59,6 +60,7 @@ int HKPressure() { return 0; }
 int HKHeat() { return 0; }
 const char* HKReport(unsigned long long) { return "test"; }
 const char* HKModFolder() { return ""; }
+const char* HKAddonFolder() { return getenv("HK_ADDONS"); }
 void HKArtwork(const char*, const void*, size_t) {}
 void HKReleaseLibrary() {}
 void HKProblem(const char* t) { printf("PROBLEM %s\n", t); }
@@ -142,6 +144,8 @@ int main(int argc, char** argv) {
             if (!ok) { retro_deinit(); return; }
             if (r % 2 == 0) HKTestLibrary(argv[1]);
             if (r % 3 != 1) HKTestHome(); // what only the HOME Menu asks for
+            const unsigned percent = getenv("HK_PERCENT") ? (r / 2 % 2 ? atoi(getenv("HK_PERCENT")) : 100) : 0;
+            if (percent) HKSetSpeed(percent);
             const auto start = std::chrono::steady_clock::now();
             auto since = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); };
             const double length = r % 3 == 2 ? 0.3 : seconds; // now and then closed while it still starts
@@ -153,6 +157,7 @@ int main(int argc, char** argv) {
             }
             if (r % 8 == 3) hidden = true; // closed while hidden
             const auto frames = HKSourceFrames();
+            if (percent && length > 2) printf("SPEED %u%s: %.1f frames per second\n", percent, bridge ? " (app's display)" : "", frames / since());
             can = false; HKPauseGuest(true);
             std::this_thread::sleep_for(300ms);
             if (r % 4 == 1) { can = true; HKPauseGuest(false); for (int i = 0; i < 20 && run; i++) retro_run(); }

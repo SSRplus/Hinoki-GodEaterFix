@@ -31,6 +31,9 @@ enum SwitchTitle {
         return found
     }
 
+    /// The game itself, as saves are filed (a collection's games have IDs of their own above it)
+    static func number(of game: GameApp) -> UInt64? { id(of: game).flatMap { UInt64($0, radix: 16) }.map { $0 & ~0x1FFF } }
+
     /// Updates, DLC and a collection's games share the first 51 bits with the main title
     static func same(_ first: String, _ second: String) -> Bool {
         guard let a = UInt64(first, radix: 16), let b = UInt64(second, radix: 16) else { return false }

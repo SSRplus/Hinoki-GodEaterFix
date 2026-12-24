@@ -36,7 +36,10 @@ set(VITA3K_IOS_SWIFT_SOURCES
 	ios/ui/DualSenseExtras.swift
 	ios/ui/CloudSettings.swift
 	ios/ui/ModCatalog.swift
+	ios/ui/SwitchContent.swift
 	ios/ui/SwitchMods.swift
+	ios/ui/SwitchPage.swift
+	ios/ui/SwitchTools.swift
 	ios/ui/FirmwareDownload.swift
 	ios/ui/CommunityCompat.swift
 	ios/ui/WhatsNew.swift

@@ -118,7 +118,10 @@ final class CloudSaves: ObservableObject {
     // MARK: What to sync
 
     func item(for app: GameApp) -> CloudSaveItem? {
-        if app.isSwitch { return nil }
+        if app.isSwitch {
+            guard let title = SwitchTitle.number(of: app), let folder = SwitchSaves.folder(title) else { return nil }
+            return CloudSaveItem(system: "Switch", id: String(format: "%016llX", title), title: app.title, local: folder, device: UIDevice.current.name)
+        }
         if app.is3DS {
             guard let path = takeString(v3k_n3ds_save_folder(app.titleId)) else { return nil }
             return CloudSaveItem(system: "3DS", id: app.titleId, title: app.title, local: URL(fileURLWithPath: path), device: UIDevice.current.name)
@@ -402,7 +405,7 @@ struct CloudSavesView: View {
             } header: {
                 Text("Cloud saves")
             } footer: {
-                Text("Pick (or make) a folder such as iCloud Drive › Hinoki Saves. PS Vita and 3DS saves are copied there and iCloud keeps them on all your devices: on another iPhone or iPad, pick the same folder in Hinoki. A save is downloaded before its game starts and uploaded when you quit. If both have changed, or a game is synced here for the first time, Hinoki asks which one to keep. A save that is replaced is kept, and you can have it back from the list of games below.\n\nHinoki is sideloaded, so it can't use Apple's private iCloud storage; a folder in iCloud Drive works the same way. Any cloud folder the Files app shows (Google Drive, OneDrive, Dropbox) works too.")
+                Text("Pick (or make) a folder such as iCloud Drive › Hinoki Saves. PS Vita, 3DS and Switch saves are copied there and iCloud keeps them on all your devices: on another iPhone or iPad, pick the same folder in Hinoki. A save is downloaded before its game starts and uploaded when you quit. If both have changed, or a game is synced here for the first time, Hinoki asks which one to keep. A save that is replaced is kept, and you can have it back from the list of games below.\n\nHinoki is sideloaded, so it can't use Apple's private iCloud storage; a folder in iCloud Drive works the same way. Any cloud folder the Files app shows (Google Drive, OneDrive, Dropbox) works too.")
             }
 
             Section {
@@ -419,7 +422,7 @@ struct CloudSavesView: View {
             } header: {
                 Text("Without a cloud folder")
             } footer: {
-                Text("Every PS Vita and 3DS save in one file, to send with AirDrop, Messages or Files. On the other device open the file with Hinoki (or put it in Files › Hinoki › Import, or use + in the library): the saves of the games installed there are put back, and what they replace goes to Save Backups. Works however Hinoki was installed, developer certificates included.")
+                Text("Every PS Vita, 3DS and Switch save in one file, to send with AirDrop, Messages or Files. On the other device open the file with Hinoki (or put it in Files › Hinoki › Import, or use + in the library): the saves of the games installed there are put back, and what they replace goes to Save Backups. Works however Hinoki was installed, developer certificates included.")
             }
 
             if cloud.folderName != nil {
@@ -442,7 +445,7 @@ struct CloudSavesView: View {
                             }
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(app.title).lineLimit(1)
-                                Text(app.is3DS ? "3DS" : "PS Vita").font(.caption2).foregroundStyle(.secondary)
+                                Text(app.isSwitch ? "Nintendo Switch" : app.is3DS ? "3DS" : "PS Vita").font(.caption2).foregroundStyle(.secondary)
                             }
                             Spacer()
                             Text(cloud.lastSynced(app).map { $0.formatted(.relative(presentation: .named)) } ?? "Not synced")

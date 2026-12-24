@@ -28,6 +28,7 @@ struct EmulationView: View {
     @State private var clock = Date()
     @State private var prompt: UInt32 = 0
     @State private var nextSample: TimeInterval = 0
+    @State private var nextRate: TimeInterval = 0
     @State private var pictureUp = false
     private let pulse = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
 
@@ -176,8 +177,15 @@ struct EmulationView: View {
                 HardwareControllerInput.shared.updateMotion()
                 prompt = next
             }
+            let time = ProcessInfo.processInfo.systemUptime
+            if time >= nextRate, pictureUp {
+                // The app's session recap and overlay
+                nextRate = time + 1
+                NotificationCenter.default.post(name: Notification.Name("HinokiSwitchRate"), object: nil,
+                                                userInfo: ["fps": session.iterationsPerSecond, "shown": HKDisplayRate()])
+            }
             if showRate {
-                let now = ProcessInfo.processInfo.systemUptime
+                let now = time
                 if now >= nextSample {
                     nextSample = now + 1
                     sample()
@@ -364,7 +372,7 @@ private struct SwitchOptionRow: View {
     let key: String
     @Binding var values: [String: String]
     var body: some View {
-        Picker(title, selection: Binding(get: { values[key] ?? "" }, set: { value in
+        Picker(LocalizedStringKey(title), selection: Binding(get: { values[key] ?? "" }, set: { value in
             values[key] = value.isEmpty ? nil : value
         })) {
             Text("Default").tag("")

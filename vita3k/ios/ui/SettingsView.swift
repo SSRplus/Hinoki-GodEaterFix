@@ -1662,6 +1662,10 @@ struct EdenHost: UIViewControllerRepresentable {
             }
             level("Volume", "speaker.wave.2.fill", .game, "eden_volume", 0.8, Array(stride(from: 0, through: 100, by: 5)))
             action("Stop game", "stop.fill", .game, "stop", destructive: true)
+            result.append(Item(symbol: SwitchTools.speed != 0 && SwitchTools.speed < 100 ? "tortoise.fill" : "hare.fill", title: L("Game speed"),
+                               active: SwitchTools.speed != 100, section: .performance, value: SwitchTools.speedName(SwitchTools.speed),
+                               choices: SwitchTools.speeds.map(SwitchTools.speedName), selectedChoice: SwitchTools.speeds.firstIndex(of: SwitchTools.speed) ?? -1,
+                               choose: { SwitchTools.setSpeed(SwitchTools.speeds[$0]) }, action: {}))
             toggle("Performance overlay", "speedometer", .performance, "eden.showRate", false)
             if !profile.isEmpty && profile != "home" {
                 let key = "eden.game." + profile
@@ -1688,6 +1692,17 @@ struct EdenHost: UIViewControllerRepresentable {
                     }
                 }
             }
+            func tool(_ title: String, _ icon: String, active: Bool = false, value: String? = nil, _ run: @escaping () -> Void) {
+                result.append(Item(symbol: icon, title: L(title), active: active, section: .tools, value: value, keepsOpen: true, action: run))
+            }
+            tool("Screenshot", "camera.fill") { SwitchTools.screenshot() }
+            tool("Save clip", "film.stack") { InstantReplay.shared.saveClip { SwitchTools.note($0) } }
+            tool("Live translation", "captions.bubble.fill", active: LiveTranslator.shared.running,
+                 value: LiveTranslator.shared.running ? L("On") : L("Off")) {
+                guard let view = surface.window.map({ SwitchTools.top(of: $0) }) else { return }
+                LiveTranslator.shared.toggle(in: view, is3DS: false, isSwitch: true) { SwitchTools.note($0) }
+            }
+            tool("Translate screen", "character.bubble.fill") { ScreenTranslator.startSwitch { SwitchTools.note($0) } }
             action("Session stats", "chart.bar.fill", .tools, "stats", info["fps"] as? String)
             action("Gamepads", "gamecontroller.fill", .tools, "mapping", info["pads"] as? String)
             action("Edit layout", "square.and.pencil", .controls, "layout")
@@ -1696,6 +1711,7 @@ struct EdenHost: UIViewControllerRepresentable {
             toggle("Touch controls", "hand.tap.fill", .controls, base + "enabled", true)
             toggle("Auto hide", "eye.slash.fill", .controls, base + "hideWithController", true)
             toggle("Haptics", "waveform", .controls, base + "haptics", true)
+            toggle("Phone motion", "gyroscope", .controls, "switch.phoneMotion", false)
             toggle("Split directions", "dpad.fill", .controls, "eden.splitDirections", true)
             toggle("Swap D-pad", "arrow.triangle.swap", .controls, "eden.directionsOutside", true)
             level("Size", "plus.magnifyingglass", .controls, base + "scale", 0.75, Array(stride(from: 60, through: 140, by: 5)))
@@ -1719,6 +1735,7 @@ struct EdenHost: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> UIViewController {
         _ = Self.menuObserver
+        _ = SwitchTools.newGame
         _ = SwitchTeardown.shared
         let problem = Self.supported ? Self.load() : L("Nintendo Switch games need an iPhone XS, XR or newer (A12 chip).")
         guard problem == nil, let handle = Self.module, let symbol = dlsym(handle, "hinoki_eden_controller") else {
@@ -1816,6 +1833,12 @@ struct SwitchGameSettings: View {
         _values = State(initialValue: UserDefaults.standard.dictionary(forKey: "eden.game." + game.id) as? [String: String] ?? [:])
     }
 
+    private func finish() {
+        if name != game.title { SwitchCatalog.rename(game, to: name) }
+        model.reload()
+        dismiss()
+    }
+
     private func option(_ title: String, _ key: String) -> some View {
         SwitchOptionRow(title: title, key: key, values: $values)
     }
@@ -1823,6 +1846,10 @@ struct SwitchGameSettings: View {
     var body: some View {
         CompatNavigationStack {
             Form {
+                SwitchGameHeader(game: game, title: name.isEmpty ? game.title : name) {
+                    finish()
+                    model.launchRequested = game
+                }
                 Section("LiveArea") {
                     TextField("Game name", text: $name).autocorrectionDisabled()
                     Button("Rename & change icon") { artwork = true }
@@ -1855,10 +1882,13 @@ struct SwitchGameSettings: View {
                     Text(L("Slower. Only for a game that crashes or behaves strangely without it."))
                 }
                 Section {
+                    NavigationLink { SwitchAddonsView(game: game) } label: { Label(L("Updates & DLC"), systemImage: "arrow.down.app") }
                     NavigationLink { SwitchModsView(game: game) } label: {
                         Label("Mods", systemImage: "puzzlepiece.extension")
                     }
+                    NavigationLink { SwitchCheatsView(game: game) } label: { Label("Cheats", systemImage: "wand.and.stars") }
                 }
+                SwitchDataSection(game: game) { dismiss() }
                 Section {
                     Button { globalOptions = true } label: {
                         Label("Nintendo Switch settings", systemImage: "gearshape.fill")
@@ -1872,11 +1902,7 @@ struct SwitchGameSettings: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        if name != game.title { SwitchCatalog.rename(game, to: name) }
-                        model.reload()
-                        dismiss()
-                    }
+                    Button("Done") { finish() }
                 }
             }
             .onChange(of: values) { UserDefaults.standard.set($0, forKey: "eden.game." + game.id) }

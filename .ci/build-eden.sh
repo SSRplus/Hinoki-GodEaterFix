@@ -85,7 +85,7 @@ if ! configure_eden; then
 fi
 cmake --build "$BUILD_DIR" --target eden_libretro --parallel "${EDEN_JOBS:-$(sysctl -n hw.ncpu)}"
 bash ci/generate-link-flags.sh "$PWD/link-flags.txt" "$PWD/$BUILD_DIR"
-frameworks=(-framework MetalFX)
+frameworks=(-framework MetalFX -framework CoreMotion)
 while read -r fw; do frameworks+=(-framework "$fw"); done < <(sed -nE 's/.*- sdk: ([a-zA-Z0-9]+)\.framework.*/\1/p' src/ios/project.yml)
 out="$app/Frameworks/libHinokiEden.dylib"
 xcrun clang++ -dynamiclib -target "$target" -isysroot "$sdk" -ObjC ./*.o @link-flags.txt \

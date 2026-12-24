@@ -199,15 +199,13 @@ struct LibraryView: View {
                                                 Button { editingSwitch = app } label: { Label("Rename & change icon", systemImage: "pencil") }
                                             }
                                             Button { gameDetails = app } label: {
-                                                Label(app.isSwitch ? "Game settings" : "Game settings, patches, cheats & mods", systemImage: "slider.horizontal.3")
+                                                Label("Game settings, patches, cheats & mods", systemImage: "slider.horizontal.3")
                                             }
-                                            if !app.isSwitch {
                                             Button(role: .destructive) { pendingDeleteSave = app } label: {
                                                 Label("Delete save data", systemImage: "externaldrive.badge.minus")
                                             }
                                             Button(role: .destructive) { pendingDelete = app } label: {
-                                                Label("Delete game", systemImage: "trash")
-                                            }
+                                                Label(app.isSwitch ? "Remove from library" : "Delete game", systemImage: "trash")
                                             }
                                         }
                                 }
@@ -314,6 +312,7 @@ struct LibraryView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { model.lastMessage = L(text) }
             }
             .fullScreenCover(item: $model.switchLaunch, onDismiss: {
+                SwitchTools.ended(model)
                 MenuMusic.shared.switchPlayback(false)
                 CrashGuard.gameEnded()
                 model.reload()
@@ -326,6 +325,7 @@ struct LibraryView: View {
                         // onDismiss does the same, unless iOS lost it
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                             guard model.switchLaunch == nil else { return }
+                            SwitchTools.ended(model)
                             MenuMusic.shared.switchPlayback(false)
                             CrashGuard.gameEnded()
                             model.reload()
@@ -1095,14 +1095,19 @@ private struct DeleteAlerts: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert("Delete \(pendingDelete?.title ?? "")?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })) {
-                Button("Delete", role: .destructive) {
+            .alert(pendingDelete?.isSwitch == true ? "Remove \(pendingDelete?.title ?? "")?" : "Delete \(pendingDelete?.title ?? "")?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })) {
+                Button(pendingDelete?.isSwitch == true ? "Remove" : "Delete", role: .destructive) {
                     if let app = pendingDelete { model.delete(app) }
                     pendingDelete = nil
                 }
                 Button("Cancel", role: .cancel) { pendingDelete = nil }
             } message: {
-                Text("The game is removed from Hinoki. Save data is kept.")
+                if let game = pendingDelete, game.isSwitch {
+                    Text(SwitchCatalog.ownsFile(game) ? "The game's file in Hinoki, its updates and its DLC are deleted. Save data is kept."
+                        : "The game's own file stays where it is. Updates and DLC you added are deleted, save data is kept.")
+                } else {
+                    Text("The game is removed from Hinoki. Save data is kept.")
+                }
             }
             .alert("Delete the save data of \(pendingDeleteSave?.title ?? "")?", isPresented: Binding(get: { pendingDeleteSave != nil }, set: { if !$0 { pendingDeleteSave = nil } })) {
                 Button("Delete", role: .destructive) {

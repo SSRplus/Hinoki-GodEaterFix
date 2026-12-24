@@ -27,6 +27,8 @@ final class SessionRecap {
         var peakThermal: Int
         /// PS Vita: "metal" or "vulkan", the renderer the session ran on (nil in older recaps)
         var renderer: String?
+        /// "switch" for a Switch game (nil: PS Vita or 3DS). Its core doesn't report hitches
+        var system: String?
 
         var rendererName: String? {
             switch renderer {
@@ -44,7 +46,7 @@ final class SessionRecap {
                 if averageOutputFPS > averageFPS + 5 { fps += String(format: L(" (%.0f on screen)"), averageOutputFPS) }
                 parts.append(fps)
             }
-            parts.append(hitches == 0 ? L("smooth") : hitches == 1 ? L("1 hitch") : String(format: L("%d hitches"), hitches))
+            if system != "switch" { parts.append(hitches == 0 ? L("smooth") : hitches == 1 ? L("1 hitch") : String(format: L("%d hitches"), hitches)) }
             if let batteryUsed, batteryUsed > 0 { parts.append(String(format: L("%d%% battery"), batteryUsed)) }
             if peakThermal >= 2 { parts.append(peakThermal >= 3 ? L("got very hot") : L("got warm")) }
             if let rendererName { parts.append(rendererName) }
@@ -63,6 +65,7 @@ final class SessionRecap {
     private var title = ""
     private var is3DS = false
     private var renderer: String?
+    private var system: String?
     private var started = Date()
     private var fpsTotal = 0.0
     private var fpsSamples = 0
@@ -79,7 +82,8 @@ final class SessionRecap {
     /// Shorter sessions (a quick look, a crash at boot) aren't worth a card
     static let minimumSeconds = 120.0
 
-    func start(titleId: String, title: String, is3DS: Bool, renderer: String? = nil) {
+    func start(titleId: String, title: String, is3DS: Bool, renderer: String? = nil, system: String? = nil) {
+        self.system = system
         self.titleId = titleId
         self.title = title
         self.is3DS = is3DS
@@ -133,7 +137,7 @@ final class SessionRecap {
                           averageFPS: fpsTotal / Double(fpsSamples),
                           lowFPS: lowFPS.isFinite ? lowFPS : fpsTotal / Double(fpsSamples),
                           averageOutputFPS: outputSamples > 0 ? outputTotal / Double(outputSamples) : 0,
-                          hitches: hitches, batteryUsed: battery, peakThermal: peakThermal, renderer: renderer)
+                          hitches: hitches, batteryUsed: battery, peakThermal: peakThermal, renderer: renderer, system: system)
         if let data = try? JSONEncoder().encode(recap) {
             UserDefaults.standard.set(data, forKey: Self.key(titleId))
             // and per renderer, so the two can be compared (RecapTip)
@@ -165,7 +169,7 @@ struct RecapTip: Equatable {
     var isRenderer = false
 
     static func suggest(for recap: SessionRecap.Recap) -> RecapTip? {
-        guard !recap.is3DS, let json = takeString(v3k_game_settings_json(recap.titleId)),
+        guard !recap.is3DS, recap.system == nil, let json = takeString(v3k_game_settings_json(recap.titleId)),
               let data = json.data(using: .utf8),
               let settings = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         let minutes = max(1, recap.seconds / 60)

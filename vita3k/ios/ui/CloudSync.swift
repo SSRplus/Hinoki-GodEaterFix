@@ -17,7 +17,7 @@ import CryptoKit
 import Foundation
 
 struct CloudSaveItem: Sendable {
-    let system: String // "PS Vita" or "3DS"
+    let system: String // "PS Vita", "3DS" or "Switch"
     let id: String // folder name in the cloud: the Vita save ID or the 3DS title ID
     let title: String
     let local: URL
@@ -542,7 +542,7 @@ struct CloudSync {
     static func stamp() -> String { stamps.string(from: Date()) }
     private static func date(from name: String) -> Date? { stamps.date(from: String(name.prefix(19))) }
 
-    private static func safe(_ text: String) -> String {
+    static func safe(_ text: String) -> String {
         text.components(separatedBy: CharacterSet(charactersIn: "/\\:*?\"<>|")).joined(separator: " ")
     }
 

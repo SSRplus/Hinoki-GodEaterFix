@@ -318,7 +318,7 @@ final class LibraryModel: ObservableObject {
         // Cloud saves: once per app launch, both ways (newer saves from the user's other devices)
         if !Self.cloudSyncedAtStart && !apps.isEmpty && CloudSaves.shared.isOn {
             Self.cloudSyncedAtStart = true
-            CloudSaves.shared.syncAll(apps.filter { !$0.isSwitch })
+            CloudSaves.shared.syncAll(apps)
         }
         CloudSettings.start()
         if let json = takeString(v3k_storage_info_json()), let data = json.data(using: .utf8),
@@ -456,10 +456,14 @@ final class LibraryModel: ObservableObject {
             if safe == true { v3k_log_ui("Crash Guard: safe start of \(app.title)") }
             setenv("HINOKI_SWITCH_SAFE", safe == true ? "1" : "0", 1)
             setenv("HINOKI_SWITCH_SKIP_MODS", skipMods || safe == true ? "1" : "0", 1)
-            CrashGuard.gameStarted(app.titleId)
-            SwitchCatalog.played(app.titleId)
-            MenuMusic.shared.switchPlayback(true)
-            switchLaunch = app
+            CloudSaves.shared.beforeLaunch(app) { [weak self] in
+                guard let self, self.switchLaunch == nil else { return }
+                CrashGuard.gameStarted(app.titleId)
+                SwitchCatalog.played(app.titleId)
+                MenuMusic.shared.switchPlayback(true)
+                SwitchTools.started(app)
+                self.switchLaunch = app
+            }
             return
         }
         let safeStart = safe == true
@@ -578,7 +582,15 @@ final class LibraryModel: ObservableObject {
     }
 
     func deleteSaveData(_ app: GameApp) {
-        guard !app.isSwitch else { return }
+        if app.isSwitch {
+            guard !SwitchTeardown.shared.closing else {
+                lastMessage = L("The game is still closing. Try again in a moment.")
+                return
+            }
+            let done = SwitchTitle.number(of: app).map(SwitchSaves.delete) ?? false
+            lastMessage = String(format: done ? L("Save data of %@ deleted.") : L("%@ has no save data to delete."), app.title)
+            return
+        }
         lastMessage = v3k_delete_save_data(app.titleId) ? "Save data of \(app.title) deleted." : "\(app.title) has no save data to delete."
     }
 
@@ -625,7 +637,11 @@ final class LibraryModel: ObservableObject {
     }
 
     func delete(_ app: GameApp) {
-        guard !app.isSwitch else { return }
+        if app.isSwitch {
+            SwitchCatalog.remove(app)
+            reload()
+            return
+        }
         if app.is3DS {
             _ = v3k_n3ds_remove(app.titleId)
             reload()
@@ -639,7 +655,9 @@ final class LibraryModel: ObservableObject {
     // MARK: Importing
 
     func enqueue(_ urls: [URL]) {
-        let switchFiles = urls.filter { SwitchCatalog.isGame($0) }
+        let addons = urls.filter { SwitchCatalog.isGame($0) && Self.scoped($0, SwitchID.addon) != nil }
+        if !addons.isEmpty { addSwitchAddons(addons, after: urls.filter { !addons.contains($0) }) }
+        let switchFiles = urls.filter { SwitchCatalog.isGame($0) && !addons.contains($0) }
         if !switchFiles.isEmpty {
             let before = Set(apps.filter { $0.isSwitch }.map { $0.path })
             let failed = SwitchCatalog.remember(switchFiles)
@@ -681,6 +699,40 @@ final class LibraryModel: ObservableObject {
             queue.append(item)
         }
         processNext()
+    }
+
+    static func scoped<T>(_ url: URL, _ read: (URL) -> T?) -> T? {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        return read(url)
+    }
+
+    /// Updates and DLC of Switch games go to their game. The games picked with them are in the library by then.
+    private func addSwitchAddons(_ files: [URL], after others: [URL]) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [self] in
+            let games = apps.filter(\.isSwitch)
+            Task {
+                var added: [String] = [], lost: [String] = [], problems: [String] = []
+                for file in files {
+                    guard let id = Self.scoped(file, SwitchID.addon) else { continue }
+                    guard let game = games.first(where: { SwitchTitle.number(of: $0).map { SwitchID.same($0, id) } == true }) else {
+                        lost.append(file.lastPathComponent)
+                        continue
+                    }
+                    do {
+                        try await Task.detached { try SwitchAddons.add(file, to: game.titleId) }.value
+                        added.append(game.title)
+                    } catch {
+                        problems.append(file.lastPathComponent + ": " + error.localizedDescription)
+                    }
+                }
+                var lines: [String] = []
+                if !added.isEmpty { lines.append(String(format: L("Updates and DLC added: %lld."), added.count) + " " + Set(added).sorted().joined(separator: ", ")) }
+                if !lost.isEmpty { lines.append(L("These are updates or DLC, and their game isn't in your library yet. Add it from the game's page, under Updates & DLC:") + " " + lost.joined(separator: ", ")) }
+                lines += problems
+                if !lines.isEmpty { lastMessage = ([lastMessage].compactMap { $0 }.filter { !$0.isEmpty } + lines).joined(separator: "\n\n") }
+            }
+        }
     }
 
     /// Called once the user entered (or skipped) the zRIF of the package being asked about
@@ -869,6 +921,27 @@ enum SwitchCatalog {
         return failed
     }
 
+    /// Its file is only deleted when it is Hinoki's own copy
+    static func ownsFile(_ game: GameApp) -> Bool {
+        let roms = SwitchFolders.root.appendingPathComponent("roms").resolvingSymlinksInPath().path + "/"
+        return URL(fileURLWithPath: game.path).resolvingSymlinksInPath().path.hasPrefix(roms)
+    }
+
+    static func remove(_ game: GameApp) {
+        guard game.isSwitch else { return }
+        let prefs = UserDefaults.standard
+        let marks = (prefs.array(forKey: key) as? [Data] ?? []).filter { mark in
+            var stale = false
+            guard let url = try? URL(resolvingBookmarkData: mark, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) else { return true }
+            return url.path != game.path
+        }
+        prefs.set(marks, forKey: key)
+        if ownsFile(game) { try? FileManager.default.removeItem(atPath: game.path) }
+        SwitchAddons.removeAll(game.id)
+        for name in ["eden.title.", "eden.recent."] { prefs.removeObject(forKey: name + game.id) }
+        try? FileManager.default.removeItem(at: SwitchFolders.root.appendingPathComponent("icons/\(game.id).png"))
+    }
+
     /// Now the most recent game, in every list. The player also notes this, but by a name it works out itself from
     /// the file's path, and iOS writes the same path in more than one way
     static func played(_ id: String) {
@@ -942,6 +1015,8 @@ final class SwitchTeardown: ObservableObject {
         closing = active
         guard active else {
             LibraryHost.model.reload() // the order of the games: this one was the last
+            // The core is done with its save (unless another game was picked in the HOME Menu and starts now)
+            if LibraryHost.model.switchLaunch == nil { CloudSaves.shared.gameEnded() }
             return proceed()
         }
         let mine = turn

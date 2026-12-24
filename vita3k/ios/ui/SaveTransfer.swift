@@ -12,6 +12,7 @@
 //   Hinoki Saves/hinoki-saves.json        what it holds and where it came from
 //   Hinoki Saves/PS Vita/<title ID>.zip   each Vita save (the same zip as a game's Export save)
 //   Hinoki Saves/3DS/<ID>/...             each 3DS save folder
+//   Hinoki Saves/Switch/<title ID>/...    each Switch save (player/ and console/)
 //
 // Restoring keeps what it replaces: Vita saves go to Save Backups as usual, 3DS saves to
 // Save Backups/3DS <ID> <date>.
@@ -26,6 +27,7 @@ enum SaveTransfer {
         var date: Date
         var vita: [String]
         var n3ds: [String]
+        var nx: [String]? // (Switch: since 3.0)
     }
 
     /// A save transfer file (by its name, as exported: "Hinoki Saves …zip")
@@ -59,8 +61,13 @@ enum SaveTransfer {
 
         var vita: [String] = []
         var n3ds: [String] = []
+        var nx: [String] = []
         for app in apps {
-            if app.is3DS {
+            if app.isSwitch {
+                guard let title = SwitchTitle.number(of: app) else { continue }
+                let name = String(format: "%016llX", title), target = root.appendingPathComponent("Switch/\(name)", isDirectory: true)
+                if !nx.contains(name), (try? SwitchSaves.collect(title, into: target)) == true { nx.append(name) }
+            } else if app.is3DS {
                 guard app.version != "Homebrew", let path = takeString(v3k_n3ds_save_folder(app.titleId)) else { continue }
                 let source = URL(fileURLWithPath: path, isDirectory: true)
                 guard let contents = try? fm.contentsOfDirectory(atPath: source.path), !contents.isEmpty else { continue }
@@ -79,9 +86,9 @@ enum SaveTransfer {
                 }
             }
         }
-        guard !vita.isEmpty || !n3ds.isEmpty else { return .failure(TransferError(L("None of your games has a save yet."))) }
+        guard !vita.isEmpty || !n3ds.isEmpty || !nx.isEmpty else { return .failure(TransferError(L("None of your games has a save yet."))) }
 
-        let manifest = Manifest(device: device, date: Date(), vita: vita, n3ds: n3ds)
+        let manifest = Manifest(device: device, date: Date(), vita: vita, n3ds: n3ds, nx: nx)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
@@ -104,7 +111,7 @@ enum SaveTransfer {
         guard let zipped else {
             return .failure(TransferError(coordinatorError?.localizedDescription ?? copyError?.localizedDescription ?? L("The file could not be made.")))
         }
-        return .success((zipped, vita.count + n3ds.count))
+        return .success((zipped, vita.count + n3ds.count + nx.count))
     }
 
     /// Puts back every save in the file whose game is installed here (off the main thread). The answer
@@ -159,6 +166,18 @@ enum SaveTransfer {
                 continue
             }
             if let problem = SaveSwap.replace(target, with: incoming, keeping: documents.appendingPathComponent("Save Backups", isDirectory: true), as: "3DS \(id) \(stamp())") {
+                failures.append("\(app.title): \(problem)")
+            } else {
+                restored.append(app.title)
+            }
+        }
+
+        // Switch: found by title ID (the library knows its games by file)
+        let nxFolder = root.appendingPathComponent("Switch", isDirectory: true)
+        for folder in (try? fm.contentsOfDirectory(at: nxFolder, includingPropertiesForKeys: [.isDirectoryKey])) ?? [] {
+            guard let title = SwitchID.parse(folder.lastPathComponent), let parts = SwitchSaves.parts(in: folder),
+                  let app = apps.first(where: { app in SwitchTitle.number(of: app).map { SwitchID.same($0, title) } == true }) else { skipped += 1; continue }
+            if let problem = SwitchSaves.restore(parts, title: title, name: app.title, backups: documents.appendingPathComponent("Save Backups", isDirectory: true), stamp: stamp()) {
                 failures.append("\(app.title): \(problem)")
             } else {
                 restored.append(app.title)

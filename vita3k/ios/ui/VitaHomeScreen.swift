@@ -532,10 +532,8 @@ struct VitaHomeView: View {
                     Label("Add to favorites", systemImage: "star")
                 }
             }
-            if !app.isSwitch {
             Button(role: .destructive) { onDeleteSave(app) } label: { Label("Delete save data", systemImage: "externaldrive.badge.minus") }
-            Button(role: .destructive) { onDelete(app) } label: { Label("Delete game", systemImage: "trash") }
-            }
+            Button(role: .destructive) { onDelete(app) } label: { Label(app.isSwitch ? "Remove from library" : "Delete game", systemImage: "trash") }
         }
     }
 }

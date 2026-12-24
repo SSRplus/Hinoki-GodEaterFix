@@ -360,7 +360,11 @@ struct GameInfoView: View {
                 Section("Details") {
                     if app.isSwitch {
                         LabeledRow("System", value: "Nintendo Switch")
-                        LabeledRow("Graphics", value: "MoltenVK")
+                        if let id = SwitchTitle.id(of: app) { LabeledRow("Title ID", value: id) }
+                        LabeledRow("File", value: (app.path as NSString).lastPathComponent)
+                        if let size = (try? FileManager.default.attributesOfItem(atPath: app.path))?[.size] as? Int64 {
+                            LabeledRow("Size", value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
+                        }
                     } else if app.is3DS {
                         LabeledRow("System", value: app.version == "Homebrew" ? "Nintendo 3DS (homebrew)" : "Nintendo 3DS")
                     } else {
