@@ -1,3 +1,6 @@
+Fix God eater 2 rage burst Graphics issue
+(test on a11)
+
 <p align="center">
   <img src="dist/altstore/icon.png" width="128" alt="Hinoki icon">
 </p>
