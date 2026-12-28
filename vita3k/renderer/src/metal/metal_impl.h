@@ -482,6 +482,7 @@ struct MetalStateImpl {
     uint64_t frame = 1;
     uint64_t scene = 1;
     bool supports_bc = false;
+    bool supports_float32_filtering = false;
     bool support_family_apple7 = false;
 
     // Surface sync: scenes up to this many pixels (as the game sees them) are written back to game

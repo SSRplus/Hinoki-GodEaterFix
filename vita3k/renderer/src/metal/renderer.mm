@@ -148,6 +148,8 @@ bool MetalState::create(const Config &config) {
     impl->gpu_name = impl->device.name ? impl->device.name.UTF8String : "Apple GPU";
     if (@available(iOS 16.4, macOS 11.0, *)) {
         impl->supports_bc = impl->device.supportsBCTextureCompression;
+        // queried once, not for every surface bound in a draw
+        impl->supports_float32_filtering = impl->device.supports32BitFloatFiltering;
     }
     impl->support_family_apple7 = [impl->device supportsFamily:MTLGPUFamilyApple7];
     LOG_INFO("Metal renderer on {} (BC textures: {})", impl->gpu_name, impl->supports_bc ? "yes" : "no");

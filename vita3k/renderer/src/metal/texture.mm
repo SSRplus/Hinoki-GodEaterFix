@@ -394,7 +394,7 @@ static void sync_texture_impl(MetalContext &context, MemState &mem, std::size_t 
         const MTLPixelFormat view_format = view.pixelFormat;
         const bool is_float32 = view_format == MTLPixelFormatR32Float || view_format == MTLPixelFormatRG32Float
             || view_format == MTLPixelFormatRGBA32Float;
-        const bool force_nearest = view_format == MTLPixelFormatRG32Float || (is_float32 && !impl.device.supports32BitFloatFiltering);
+        const bool force_nearest = view_format == MTLPixelFormatRG32Float || (is_float32 && !impl.supports_float32_filtering);
         cache.cache_and_bind_sampler(texture, false, false, force_nearest);
     } else {
         cache.cache_and_bind_texture(texture, mem);
