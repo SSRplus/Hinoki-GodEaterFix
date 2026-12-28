@@ -48,7 +48,7 @@ on:
         required: false
         default: ''
       runner:
-        description: 'macOS machine to build on (e.g. macos-15, macos-26). Empty: the MAC_RUNNER variable, else macos-latest.'
+        description: 'macOS machine to build on (e.g. macos-26-intel, macos-26). Empty: the MAC_RUNNER variable, else macos-26-intel.'
         required: false
         default: ''
 
@@ -69,8 +69,9 @@ env:
 jobs:
   ipa:
     name: Build IPA
-    runs-on: ${{ inputs.runner || vars.MAC_RUNNER || 'macos-latest' }}
-    timeout-minutes: 150
+    runs-on: ${{ inputs.runner || vars.MAC_RUNNER || 'macos-26-intel' }}
+    # The Intel runner is slower than Apple silicon for the same arm64 cross-build
+    timeout-minutes: 300
 
     steps:
       # (one submodule after the other took 100 seconds)
@@ -84,10 +85,20 @@ jobs:
       - name: Set up paths
         id: paths
         run: |
-          echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
+          # The macOS image already has vcpkg installed; only clone it when missing
+          if [[ -x /usr/local/share/vcpkg/vcpkg ]]; then
+            echo "VCPKG_ROOT=/usr/local/share/vcpkg" >> "$GITHUB_ENV"
+          else
+            echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
+          fi
           echo "VCPKG_DEFAULT_BINARY_CACHE=$RUNNER_TEMP/vcpkg-binary-cache" >> "$GITHUB_ENV"
           echo "CMAKE_CHECKS_SEED=$RUNNER_TEMP/cmake-checks/seed.cmake" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/vcpkg-binary-cache" "$RUNNER_TEMP/cmake-checks"
+          # Intel Homebrew images pin homebrew-core before Intel bottles stopped; stay on that tap
+          # instead of asking the API for newer formulae that would compile from source.
+          if [[ "$(uname -m)" == "x86_64" ]]; then
+            echo "HOMEBREW_NO_INSTALL_FROM_API=1" >> "$GITHUB_ENV"
+          fi
           echo "image=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
 
           release="${{ inputs.release }}"
@@ -107,8 +118,10 @@ jobs:
 
       - name: Set up vcpkg
         run: |
-          git clone https://github.com/microsoft/vcpkg "$VCPKG_ROOT"
-          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+          if [[ ! -x "$VCPKG_ROOT/vcpkg" ]]; then
+            git clone https://github.com/microsoft/vcpkg "$VCPKG_ROOT"
+            "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+          fi
 
       # Prebuilt openssl/curl/zlib/boost: saves about 5 minutes
       - name: Cache vcpkg packages
@@ -132,10 +145,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -B .ci/seed-eden.py
 
-      - name: Set up ccache
+      - name: Set up build tools
         id: ccache
         run: |
-          brew install ccache
+          # Use tools the macOS image already has; only install what is missing.
+          command -v ccache >/dev/null 2>&1 || brew install ccache
+          command -v ninja >/dev/null 2>&1 || brew install ninja
+          command -v glslangValidator >/dev/null 2>&1 || brew install glslang
           ccache --set-config=max_size=3G
           ccache --set-config=compiler_check=content
           ccache --set-config=depend_mode=true
@@ -187,7 +203,6 @@ jobs:
         env:
           CCACHE_DIR: ${{ steps.core_key.outputs.ccache_dir }}
         run: |
-          brew install ninja || true
           ccache --set-config=max_size=2G
           ccache --set-config=compiler_check=content
           ccache --set-config=sloppiness=pch_defines,time_macros,include_file_mtime,include_file_ctime
