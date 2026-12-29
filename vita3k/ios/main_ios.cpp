@@ -747,6 +747,9 @@ int main(int argc, char *argv[]) {
         const bool racing = most_wanted::matches(title_id);
         setenv("V3K_NGS_AT9_PACKETS", racing ? "1" : "0", 1);
         set_ios_limit_jit_growth(title_id == "PCSE00608");
+        // God Eater 2 Rage Burst's main thread fills 16 MiB after a few minutes: start it at 64 MiB
+        // instead of promoting into an empty cache in the middle of play
+        set_ios_first_jit_big(title_id == "PCSE00789");
         // Accurate CPU, for games whose fix asks for it (game fixes list: accurate-cpu=on)
         set_ios_accurate_cpu(v3k_game_fix_flag(title_id.c_str(), "accurate-cpu") == 1);
         // Return stack buffer, unless the game's fix turns it off (return-stack=off)

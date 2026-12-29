@@ -930,6 +930,13 @@ void set_ios_limit_jit_growth(bool enabled) {
     ios_limit_jit_growth = enabled;
 }
 
+static std::atomic_bool ios_first_jit_big{ false };
+static std::atomic_bool ios_first_jit_big_taken{ false };
+void set_ios_first_jit_big(bool enabled) {
+    ios_first_jit_big = enabled;
+    ios_first_jit_big_taken = false;
+}
+
 uint64_t spin_hint_count() {
     return spin_hints.load(std::memory_order_relaxed);
 }
@@ -1025,8 +1032,18 @@ std::unique_ptr<Dynarmic::A32::Jit> DynarmicCPU::make_jit() {
     // From Tsubomi: Vita3K owns one Dynarmic JIT per guest thread. On iOS 26+ each cache also has a
     // same-sized writable vm_remap alias, so the 128 MiB default scales poorly. Threads start with a
     // tiny cache; one that fills it moves up a size (see promote_code_cache).
-    if (code_cache_size == 0)
+    if (code_cache_size == 0) {
         code_cache_size = IOS_TINY_CODE_CACHE_SIZE;
+#if defined(__aarch64__)
+        // A thread that fills 16 MiB after a few minutes moves to 64 MiB, but the move starts in an
+        // empty cache and recompiles its hot blocks while the game waits (God Eater 2 Rage Burst: an
+        // 11 second freeze at about 4.5 minutes). For such a game give the first guest thread (its
+        // main thread) the big cache from the start, when one is in the prepared pool.
+        if (ios_first_jit_big.load(std::memory_order_relaxed) && ios_code_cache_available(IOS_BIG_CODE_CACHE_SIZE)
+            && !ios_first_jit_big_taken.exchange(true, std::memory_order_acq_rel))
+            code_cache_size = IOS_BIG_CODE_CACHE_SIZE;
+#endif
+    }
 #if defined(__aarch64__)
     // None of this size left in the prepared pool: the next size up rather than no thread at all
     if (code_cache_size == IOS_TINY_CODE_CACHE_SIZE && !ios_code_cache_available(IOS_TINY_CODE_CACHE_SIZE))
