@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @EnvironmentObject var model: LibraryModel
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("v3k.theme") private var themeName = AppTheme.midnight.rawValue
+    @AppStorage("v3k.theme") private var themeName = AppTheme.vita.rawValue
     @ObservedObject private var cloud = CloudSaves.shared
     @State private var search = ""
     /// Set when the settings are shown inside the PS Vita home screen instead of as a sheet
@@ -256,9 +256,9 @@ struct SettingsForm<Content: View>: View {
 // MARK: - Appearance
 
 struct AppearanceSection: View {
-    @AppStorage("v3k.theme") private var themeName = AppTheme.midnight.rawValue
-    @AppStorage("v3k.animatedBackground") private var animatedBackground = true
-    @AppStorage("v3k.vitaHome") private var vitaHome = false
+    @AppStorage("v3k.theme") private var themeName = AppTheme.vita.rawValue
+    @AppStorage("v3k.animatedBackground") private var animatedBackground = false
+    @AppStorage("v3k.vitaHome") private var vitaHome = true
     @AppStorage("v3k.vitaHome.lockScreen") private var vitaLockScreen = true
     @AppStorage("v3k.vitaHome.theme") private var vitaTheme = VitaTheme.defaultId
 
@@ -266,8 +266,8 @@ struct AppearanceSection: View {
         Section("Appearance") {
             Toggle(isOn: $vitaHome) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("PS Vita home screen (beta)")
-                    Text("The Vita's home screen in landscape: bubbles on pages you swipe sideways, the start screen and LiveArea you peel away from the top-right corner, each game's own LiveArea, gate and manual, and the Vita's font and themes from your firmware.")
+                    Text("PS Vita home screen")
+                    Text("The default Hinoki experience: the Vita's home screen in landscape, with glossy floating bubbles, the start screen and LiveArea you peel away from the top-right corner, each game's own LiveArea, gate and manual, and the Vita's font and themes from your firmware.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -294,7 +294,7 @@ struct AppearanceSection: View {
             Toggle(isOn: $animatedBackground) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Animated background")
-                    Text("Moving light and particles for each theme, with a little tilt. Off when Reduce Motion is on.")
+                    Text("Off by default for a calm, plain single-tone library background. Turn on for moving light and particles with a little tilt (still off when Reduce Motion is on).")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -331,7 +331,8 @@ struct MusicSection: View {
     @AppStorage("v3k.musicEnabled") private var musicEnabled = true
     @AppStorage("v3k.musicVolume") private var musicVolume = 0.6
     @AppStorage("v3k.musicStyle") private var musicStyle = -1
-    @AppStorage("v3k.vitaMusic") private var vitaMusic = false
+    @AppStorage("v3k.vitaMusic") private var vitaMusic = true
+    @AppStorage("v3k.sfxEnabled") private var sfxEnabled = true
 
     var body: some View {
         Section {
@@ -340,7 +341,14 @@ struct MusicSection: View {
                 Toggle(isOn: $vitaMusic) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Use the PS Vita home music")
-                        Text("Plays the home music from your firmware (or from the selected Vita theme) instead of the songs made on your device. Needs the firmware installed; the other songs come back when it isn't found.")
+                        Text("Plays the real PS Vita home music: your firmware's home.at9 or the selected Vita theme's music, with the bundled real Vita home BGM when firmware audio isn't available. The generated songs are a fallback only when no real audio can play.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Toggle(isOn: $sfxEnabled) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("PS Vita interface sounds")
+                        Text("Real PS Vita sounds for bubbles, launching games, pages, edit mode and returning home.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -363,11 +371,12 @@ struct MusicSection: View {
         } header: {
             Text("Music")
         } footer: {
-            Text("Original songs composed on your device, a new one every time. Music stops when a game starts and stays quiet while another app is playing audio.")
+            Text("Real PS Vita home music plays by default; original songs composed on your device are a fallback when no real audio can play. Music stops when a game starts and stays quiet while another app is playing audio.")
         }
         .onValueChange(of: musicEnabled) { _, _ in MenuMusic.shared.settingsChanged() }
         .onValueChange(of: musicVolume) { _, _ in MenuMusic.shared.settingsChanged() }
         .onValueChange(of: vitaMusic) { _, _ in MenuMusic.shared.settingsChanged() }
+        .onValueChange(of: sfxEnabled) { _, _ in VitaSFX.shared.refreshSetting() }
         .onValueChange(of: musicStyle) { _, _ in
             MenuMusic.shared.settingsChanged()
             MenuMusic.shared.skip()

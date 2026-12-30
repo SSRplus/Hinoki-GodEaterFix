@@ -22,7 +22,7 @@ final class BackgroundMotion: ObservableObject {
 
     private func startTilt() {
         guard motion.isDeviceMotionAvailable, !motion.isDeviceMotionActive,
-              UserDefaults.standard.object(forKey: "v3k.animatedBackground") as? Bool ?? true else { return }
+              UserDefaults.standard.object(forKey: "v3k.animatedBackground") as? Bool ?? false else { return }
         motion.deviceMotionUpdateInterval = 1.0 / 30
         motion.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
             guard let gravity = data?.gravity else { return }
@@ -36,22 +36,29 @@ final class BackgroundMotion: ObservableObject {
     }
 }
 
-/// The library background: the theme's gradient with drifting light and the theme's particles
+/// The library background. Out of the box it is a calm, plain single-tone canvas with no dots,
+/// particles or light blobs; the drifting light and theme particles only run when the player turns
+/// on Settings > Appearance > Animated background (and Reduce Motion is off).
 struct AnimatedBackground: View {
-    @AppStorage("v3k.theme") private var themeName = AppTheme.midnight.rawValue
-    @AppStorage("v3k.animatedBackground") private var animated = true
+    @AppStorage("v3k.theme") private var themeName = AppTheme.vita.rawValue
+    @AppStorage("v3k.animatedBackground") private var animated = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var motion = BackgroundMotion.shared
 
     var body: some View {
-        let theme = AppTheme(rawValue: themeName) ?? .midnight
+        let theme = AppTheme(rawValue: themeName) ?? .vita
         let still = !animated || reduceMotion
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: still || !motion.active)) { timeline in
             let time = still ? 0 : timeline.date.timeIntervalSinceReferenceDate
             // Opaque: the whole canvas is painted every frame, and an opaque surface skips the alpha
             // blending that showed as a grid of magenta lines on one iPhone 13 Pro Max (iOS 27.2)
             Canvas(opaque: true) { context, size in
-                draw(theme: theme, time: time, tilt: still ? .zero : motion.tilt, context: &context, size: size)
+                if still {
+                    // Plain single-tone background, deliberately empty: no stars, dots or particles
+                    context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(theme.canvas))
+                } else {
+                    draw(theme: theme, time: time, tilt: motion.tilt, context: &context, size: size)
+                }
             }
         }
         .onAppear { BackgroundMotion.shared.setActive(true) }

@@ -30,7 +30,24 @@ enum LibraryHost {
         }
     }
 
+    /// Registers the app's out-of-the-box experience without overwriting choices the player has
+    /// already made: the PS Vita home screen in landscape, real PS Vita music and interface sounds,
+    /// and a clean single-tone library background (animated light and particles are opt-in).
+    static func registerDefaultSettings() {
+        UserDefaults.standard.register(defaults: [
+            "v3k.vitaHome": true,
+            "v3k.vitaHome.lockScreen": true,
+            "v3k.vitaHome.theme": VitaTheme.defaultId,
+            "v3k.vitaMusic": true,
+            "v3k.sfxEnabled": true,
+            "v3k.sfxVolume": 0.9,
+            "v3k.theme": AppTheme.vita.rawValue,
+            "v3k.animatedBackground": false,
+        ])
+    }
+
     static func show() {
+        registerDefaultSettings()
         BackgroundMotion.shared.setActive(true)
         // back from a game: its save goes up to the cloud folder (if set up)
         CloudSaves.shared.gameEnded()

@@ -54,8 +54,11 @@ enum AppTheme: String, CaseIterable, Identifiable {
         LinearGradient(colors: [accent, accent2], startPoint: .leading, endPoint: .trailing)
     }
 
+    /// Flat colour used by the calm default library background (single tone, no particles)
+    var canvas: Color { Self.rgb(palette.2) }
+
     static var current: AppTheme {
-        AppTheme(rawValue: UserDefaults.standard.string(forKey: "v3k.theme") ?? "") ?? .midnight
+        AppTheme(rawValue: UserDefaults.standard.string(forKey: "v3k.theme") ?? "") ?? .vita
     }
 }
 
@@ -73,7 +76,7 @@ struct LibraryView: View {
     @ObservedObject private var teardown = SwitchTeardown.shared
     @ObservedObject private var music = MenuMusic.shared
     @AppStorage("v3k.musicEnabled") private var musicEnabled = true
-    @AppStorage("v3k.theme") private var themeName = AppTheme.midnight.rawValue
+    @AppStorage("v3k.theme") private var themeName = AppTheme.vita.rawValue
     @AppStorage("v3k.librarySort") private var sortMode = "title"
     /// Starred games, kept at the top of the library (title IDs, comma-separated)
     @AppStorage("v3k.favorites") private var favoritesRaw = ""
@@ -83,7 +86,7 @@ struct LibraryView: View {
     @State private var showJITReady = false
     @State private var showingSetupGuide = false
     @State private var showingWhatsNew = false
-    @AppStorage("v3k.vitaHome") private var vitaHome = false
+    @AppStorage("v3k.vitaHome") private var vitaHome = true
 
     @State private var search = ""
     @State private var showingImporter = false

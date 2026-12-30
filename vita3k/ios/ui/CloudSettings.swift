@@ -28,6 +28,7 @@ enum CloudSettings {
         "v3k.animatedBackground", "v3k.controllerTheme", "v3k.favorites", "v3k.keepCool", "v3k.librarySort",
         "v3k.hud.enabled", "v3k.hud.opacity", "v3k.hud.position", "v3k.hud.size",
         "v3k.musicEnabled", "v3k.musicStyle", "v3k.musicVolume", "v3k.vitaMusic",
+        "v3k.sfxEnabled", "v3k.sfxVolume",
         "v3k.padDeadZoneLeft", "v3k.padDeadZoneRight", "v3k.padFullPush", "v3k.portraitMode", "v3k.quickStateShortcuts",
         "v3k.theme", "v3k.trophyBanner", "v3k.tvMode", "v3k.update.autoCheck",
         "v3k.touchDeadZoneSkip", "v3k.touchHaptics", "v3k.touchHideWithController", "v3k.touchMouseAcceleration",

@@ -106,10 +106,15 @@ final class PadButtonView: UIView {
     private var baseFill = UIColor.black.withAlphaComponent(0.62)
     private var pressedFill = UIColor.white.withAlphaComponent(0.45)
     private let haptics = UserDefaults.standard.object(forKey: "v3k.touchHaptics") as? Bool ?? true
+    /// Every finger on this button: it stays down until the last one lifts. Tracking touches by
+    /// identity keeps a second finger (or a touch that ended elsewhere) from releasing it too early.
+    private var activeTouches = Set<ObjectIdentifier>()
+    private var pressedState = false
 
     init(button: Int32, title: String, fontSize: CGFloat = 18, tint: UIColor = .white) {
         self.button = button
         super.init(frame: .zero)
+        isMultipleTouchEnabled = true
         label.text = title
         label.font = .systemFont(ofSize: fontSize, weight: .bold)
         label.textAlignment = .center
@@ -157,6 +162,8 @@ final class PadButtonView: UIView {
     var onTap: (() -> Void)?
 
     private func setPressed(_ pressed: Bool) {
+        guard pressedState != pressed else { return }
+        pressedState = pressed
         if onTap != nil {
             backgroundColor = pressed ? pressedFill : baseFill
             if pressed && haptics { feedback.impactOccurred() }
@@ -171,12 +178,41 @@ final class PadButtonView: UIView {
         if pressed && haptics { feedback.impactOccurred() }
     }
 
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { setPressed(true) }
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+    /// Removes every live touch from the button without triggering its tap action (the controls were
+    /// hidden, the menu opened, or the layout changed). Safe to call at any time.
+    func releaseAll() {
+        activeTouches.removeAll()
         setPressed(false)
-        if let onTap, let touch = touches.first, bounds.insetBy(dx: -20, dy: -20).contains(touch.location(in: self)) { onTap() }
     }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { setPressed(false) }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard !touches.isEmpty else { return }
+        let wasEmpty = activeTouches.isEmpty
+        for touch in touches { activeTouches.insert(ObjectIdentifier(touch)) }
+        if wasEmpty { setPressed(true) }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        // The press stays on the button where it began until that finger lifts.
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        var endedInside = false
+        for touch in touches {
+            if activeTouches.remove(ObjectIdentifier(touch)) != nil,
+               bounds.insetBy(dx: -20, dy: -20).contains(touch.location(in: self)) {
+                endedInside = true
+            }
+        }
+        guard activeTouches.isEmpty else { return }
+        setPressed(false)
+        if onTap != nil, endedInside { onTap?() }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches { activeTouches.remove(ObjectIdentifier(touch)) }
+        if activeTouches.isEmpty { setPressed(false) }
+    }
 }
 
 final class StickView: UIView {
@@ -184,6 +220,7 @@ final class StickView: UIView {
     private let yAxis: Int32
     private let base = UIView()
     private let knob = UIView()
+    private var activeTouch: UITouch?
     private var tracking = false
     /// Floating and screen-half sticks: the view is the area a thumb can land in, and the stick is
     /// drawn where it lands (fixed: the view is the stick)
@@ -209,6 +246,7 @@ final class StickView: UIView {
         self.xAxis = xAxis
         self.yAxis = yAxis
         super.init(frame: .zero)
+        isMultipleTouchEnabled = true
         backgroundColor = .clear
         base.backgroundColor = UIColor.black.withAlphaComponent(0.55)
         base.layer.borderColor = UIColor.white.withAlphaComponent(0.4).cgColor
@@ -317,6 +355,7 @@ final class StickView: UIView {
     }
 
     func reset() {
+        activeTouch = nil
         mouse?.end()
         tracking = false
         origin = nil
@@ -327,13 +366,28 @@ final class StickView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let t = touches.first else { return }
+        // One finger owns the stick; extra fingers landing in a floating/screen-half area are ignored
+        // instead of taking over or resetting it.
+        guard activeTouch == nil, let t = touches.first else { return }
+        activeTouch = t
         update(t)
         mouse?.begin(at: t.location(in: self), time: t.timestamp)
     }
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { if let t = touches.first { update(t) } }
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { reset() }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { reset() }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let t = activeTouch, touches.contains(t) else { return }
+        update(t)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let t = activeTouch, touches.contains(t) else { return }
+        reset()
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let t = activeTouch, touches.contains(t) else { return }
+        reset()
+    }
 }
 
 /// Groups of touch controls the player can move and resize (in-game menu › Edit control layout)
@@ -531,6 +585,9 @@ final class ControlsOverlayView: UIView {
     private var portraitControlsArea = CGRect.zero
     private var editor: LayoutEditorView?
     private var hiddenBeforeEditing = false
+    private var lifecycleObservers = [NSObjectProtocol]()
+    private var lastLayoutSize = CGSize.zero
+    private var lastSafeAreaInsets = UIEdgeInsets.zero
 
     private var controls: [UIView] {
         [l, r, up, down, left, right, triangle, circle, cross, square, select, start, home, leftStick, rightStick, l2, r2, l3, r3] + macroButtons
@@ -669,6 +726,13 @@ final class ControlsOverlayView: UIView {
                 self.showToast(L("Controller disconnected: game paused"), duration: 2.5)
             }
         })
+        // A backgrounded or interrupted app stops sending touch updates: let go of every control so
+        // nothing stays pressed or pushed when the player comes back.
+        let releaseOnInterruption: (Notification) -> Void = { [weak self] _ in
+            MainActor.assumeIsolated { self?.cancelActiveInput() }
+        }
+        lifecycleObservers.append(center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main, using: releaseOnInterruption))
+        lifecycleObservers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main, using: releaseOnInterruption))
 
         shortcutTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             guard let self, self.window != nil, UIApplication.shared.applicationState == .active else {
@@ -839,15 +903,22 @@ final class ControlsOverlayView: UIView {
 
     deinit {
         for token in padObservers { NotificationCenter.default.removeObserver(token) }
+        for token in lifecycleObservers { NotificationCenter.default.removeObserver(token) }
         inputTimer?.invalidate()
         shortcutTimer?.invalidate()
         cursorLink?.invalidate()
     }
 
+    private func removeLifecycleObservers() {
+        for token in lifecycleObservers { NotificationCenter.default.removeObserver(token) }
+        lifecycleObservers.removeAll()
+    }
+
     /// Before new controls take this one's place: nothing stays pressed, the timer stops
     func prepareForReplacement() {
         removePadObservers()
-        releaseAll()
+        removeLifecycleObservers()
+        cancelActiveInput()
         shortcutTimer?.invalidate()
         shortcutTimer = nil
         inputTimer?.invalidate()
@@ -990,12 +1061,21 @@ final class ControlsOverlayView: UIView {
         if hidden { releaseAll() }
     }
 
-    /// Every on-screen and macro press let go
+    /// Every on-screen and macro press let go (buttons, sticks and macros, plus the pad state)
     private func releaseAll() {
-        macroButtons.forEach { $0.releaseIfHeld() }
-        leftStick.reset()
-        rightStick.reset()
+        for view in controls {
+            (view as? PadButtonView)?.releaseAll()
+            (view as? StickView)?.reset()
+            (view as? MacroButtonView)?.releaseIfHeld()
+        }
         PadPress.releaseAll()
+    }
+
+    /// Rotation, backgrounding or a controller interrupt: drop every touch and cancel the layout
+    /// editor's in-flight drag/pinch, keeping the editor open if it was open.
+    func cancelActiveInput() {
+        releaseAll()
+        editor?.cancelInteraction()
     }
 
     @objc private func pauseTapped() {
@@ -1313,6 +1393,7 @@ final class ControlsOverlayView: UIView {
 
     func beginEditing() {
         guard editor == nil else { return }
+        VitaSFX.shared.play(.editMode)
         releaseAll()
         hiddenBeforeEditing = controlsHidden
         if controlsHidden { controlsHidden = false }
@@ -1330,6 +1411,7 @@ final class ControlsOverlayView: UIView {
 
     func endEditing(save: Bool, forGame: Bool = false) {
         guard let editor else { return }
+        VitaSFX.shared.play(.exitEditMode)
         if save {
             TouchLayout.save(placements, portrait: isPortrait, forGame: forGame)
         } else {
@@ -1347,7 +1429,13 @@ final class ControlsOverlayView: UIView {
         [ControlGroup.startSelect, .select, .start].contains { placement(of: $0) != GroupPlacement() }
     }
 
-    var layoutArea: CGRect { isPortrait ? portraitControlsArea : bounds.inset(by: safeAreaInsets).insetBy(dx: 12, dy: 10) }
+    var layoutArea: CGRect {
+        let proposed = isPortrait ? portraitControlsArea : bounds.inset(by: safeAreaInsets).insetBy(dx: 12, dy: 10)
+        // A tiny/split view or safe areas larger than the view must never produce an empty or
+        // inverted placement area: fall back to the full bounds.
+        if proposed.isNull || proposed.isEmpty || proposed.width < 1 || proposed.height < 1 { return bounds }
+        return proposed
+    }
 
     func views(of group: ControlGroup) -> [UIView] {
         switch group {
@@ -1444,8 +1532,24 @@ final class ControlsOverlayView: UIView {
                               width: f.width * placement.scale, height: f.height * placement.scale)
             }
             let newBox = moved.reduce(CGRect.null) { $0.union($1) }
-            let shiftX = max(bounds.minX - newBox.minX, 0) + min(bounds.maxX - newBox.maxX, 0)
-            let shiftY = max(bounds.minY - newBox.minY, 0) + min(bounds.maxY - newBox.maxY, 0)
+            // Keep every moved group inside the safe layout area (never under the notch, rounded
+            // corners or home indicator). If a zoomed group is wider than the area, centre it.
+            let shiftX: CGFloat
+            if newBox.width <= area.width {
+                if newBox.minX < area.minX { shiftX = area.minX - newBox.minX }
+                else if newBox.maxX > area.maxX { shiftX = area.maxX - newBox.maxX }
+                else { shiftX = 0 }
+            } else {
+                shiftX = area.midX - newBox.midX
+            }
+            let shiftY: CGFloat
+            if newBox.height <= area.height {
+                if newBox.minY < area.minY { shiftY = area.minY - newBox.minY }
+                else if newBox.maxY > area.maxY { shiftY = area.maxY - newBox.maxY }
+                else { shiftY = 0 }
+            } else {
+                shiftY = area.midY - newBox.midY
+            }
             moved = moved.map { $0.offsetBy(dx: shiftX, dy: shiftY) }
             for (view, frame) in zip(members, moved) { view.frame = frame }
         }
@@ -1453,6 +1557,14 @@ final class ControlsOverlayView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // Rotation/foldable resize or safe-area change: forget touches and stick origins from the old
+        // geometry before laying the controls out for the new one (otherwise a finger still down can
+        // pin a stick or keep a button pressed after the frames moved).
+        if lastLayoutSize != .zero && (lastLayoutSize != bounds.size || lastSafeAreaInsets != safeAreaInsets) {
+            cancelActiveInput()
+        }
+        lastLayoutSize = bounds.size
+        lastSafeAreaInsets = safeAreaInsets
         if inputHUD.active { inputHUD.place(in: self) }
         pausedBanner.frame = bounds
         if isPortrait {
@@ -1728,9 +1840,23 @@ final class ControlsViewController: UIViewController {
         fresh.layoutIfNeeded()
         if v3k_game_paused_by_user() { fresh.setUserPaused(true) }
     }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        (view as? ControlsOverlayView)?.cancelActiveInput()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+    }
+
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { PortraitMode.allowed ? [.landscape, .portrait] : .landscape }
     override var prefersStatusBarHidden: Bool { true }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
+    // Keep edge and corner swipes for the controls first: the player's thumbs sit at the screen
+    // edges and the system home/Control Center gestures take a second swipe to activate.
+    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .all }
 }
 
 /// A window above the game's: touches that miss every control fall through to the game window
@@ -1958,13 +2084,19 @@ final class LayoutEditorView: UIView {
     private weak var overlay: ControlsOverlayView?
     private var outlines: [ControlGroup: CAShapeLayer] = [:]
     private let bar = UIStackView()
+    private let infoRow = UIStackView()
+    private let actionRow = UIStackView()
+    private let hint = UILabel()
     private var activeGroup: ControlGroup?
+    private var dragTouch: UITouch?
     private var dragStart = CGPoint.zero
     private var placementAtStart = GroupPlacement()
     private var pinchGroup: ControlGroup?
     private var lastGroup: ControlGroup?
     private var scaleAtStart: CGFloat = 1
+    private weak var pinchGesture: UIPinchGestureRecognizer?
     private let grid = LayoutGrid.makeLayer()
+    private var lastBoundsSize = CGSize.zero
 
     init(overlay: ControlsOverlayView) {
         self.overlay = overlay
@@ -1983,10 +2115,13 @@ final class LayoutEditorView: UIView {
             outlines[group] = outline
         }
 
-        let hint = UILabel()
+        // Two compact rows instead of one long strip: the old single row overflowed narrow/upright
+        // screens and clipped under the notch in landscape. The hint is dropped first when there
+        // isn't room (also in portrait), so the buttons always stay reachable inside the safe area.
         hint.text = "Drag to move · pinch to resize"
         hint.font = .systemFont(ofSize: 13, weight: .medium)
         hint.textColor = UIColor.white.withAlphaComponent(0.9)
+        hint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let reset = makeButton("Reset", action: #selector(resetTapped), filled: false)
         let cancel = makeButton("Cancel", action: #selector(cancelTapped), filled: false)
         let done = makeButton("Done", action: #selector(doneTapped), filled: true)
@@ -1995,20 +2130,31 @@ final class LayoutEditorView: UIView {
         gameOnly.addTarget(self, action: #selector(gameOnlyTapped), for: .touchUpInside)
         updateGameOnly()
         gameOnly.isHidden = VitaSession.titleId == nil
+        gameOnly.setContentCompressionResistancePriority(.init(500), for: .horizontal)
         let gridButton = LayoutGrid.makeButton { [weak self] in self?.refresh() }
-        // (no room for the hint upright)
-        hint.isHidden = overlay.bounds.height > overlay.bounds.width
-        [hint, gridButton, gameOnly, reset, cancel, done].forEach { bar.addArrangedSubview($0) }
-        bar.axis = .horizontal
-        bar.spacing = 10
+        gridButton.setContentCompressionResistancePriority(.init(500), for: .horizontal)
+        [hint, gridButton, gameOnly].forEach { infoRow.addArrangedSubview($0) }
+        [reset, cancel, done].forEach { actionRow.addArrangedSubview($0) }
+        for row in [infoRow, actionRow] {
+            row.axis = .horizontal
+            row.spacing = 8
+            row.alignment = .center
+            row.distribution = .fill
+        }
+        [infoRow, actionRow].forEach { bar.addArrangedSubview($0) }
+        bar.axis = .vertical
+        bar.spacing = 4
         bar.alignment = .center
+        bar.distribution = .fill
         bar.isLayoutMarginsRelativeArrangement = true
-        bar.layoutMargins = UIEdgeInsets(top: 6, left: 14, bottom: 6, right: 6)
+        bar.layoutMargins = UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
         bar.backgroundColor = UIColor.black.withAlphaComponent(0.75)
         bar.layer.cornerRadius = 20
         addSubview(bar)
 
-        addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:))))
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
+        addGestureRecognizer(pinch)
+        pinchGesture = pinch
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -2016,6 +2162,7 @@ final class LayoutEditorView: UIView {
     private func makeButton(_ title: String, action: Selector, filled: Bool) -> UIButton {
         var config = filled ? UIButton.Configuration.filled() : UIButton.Configuration.gray()
         config.title = title
+        config.titleLineBreakMode = .byTruncatingTail
         config.cornerStyle = .capsule
         config.buttonSize = .small
         if filled { config.baseBackgroundColor = Theme.accentUIColor }
@@ -2026,8 +2173,24 @@ final class LayoutEditorView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let size = bar.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-        bar.frame = CGRect(x: bounds.midX - size.width / 2, y: safeAreaInsets.top + 8, width: size.width, height: max(size.height, 40))
+        if lastBoundsSize != .zero && lastBoundsSize != bounds.size {
+            cancelInteraction()
+        }
+        lastBoundsSize = bounds.size
+        let safe = bounds.inset(by: safeAreaInsets)
+        let safeValid = !safe.isNull && !safe.isEmpty && safe.width > 1 && safe.height > 1
+        let area = (safeValid ? safe : bounds).insetBy(dx: 8, dy: 8)
+        let maxWidth = max(area.width, 1)
+        // Show the hint only when the whole row fits; otherwise drop it before clamping the bar.
+        hint.isHidden = false
+        var natural = bar.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+        if natural.width > maxWidth {
+            hint.isHidden = true
+            natural = bar.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+        }
+        let width = min(natural.width, maxWidth)
+        let height = max(natural.height, 44)
+        bar.frame = CGRect(x: area.midX - width / 2, y: area.minY, width: width, height: height)
         grid.frame = bounds
         refresh()
     }
@@ -2050,10 +2213,14 @@ final class LayoutEditorView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard activeGroup == nil, let touch = touches.first, let overlay else { return }
+        guard activeGroup == nil, pinchGroup == nil, dragTouch == nil, let overlay else { return }
+        // Touches that land on the toolbar (or are forwarded to the background from there) never
+        // start a drag, so tapping a button cannot grab the control underneath it.
+        guard let touch = touches.first(where: { !bar.frame.contains($0.location(in: self)) }) else { return }
         let point = touch.location(in: self)
         guard let group = overlay.group(at: point) else { return }
         activeGroup = group
+        dragTouch = touch
         lastGroup = group
         dragStart = point
         placementAtStart = overlay.placement(of: group)
@@ -2061,7 +2228,8 @@ final class LayoutEditorView: UIView {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let group = activeGroup, pinchGroup == nil, let touch = touches.first, let overlay else { return }
+        guard let touch = dragTouch, touches.contains(touch), let group = activeGroup,
+              pinchGroup == nil, let overlay else { return }
         let point = touch.location(in: self)
         let area = overlay.layoutArea
         var placement = placementAtStart
@@ -2084,11 +2252,32 @@ final class LayoutEditorView: UIView {
         overlay.setPlacement(placement, of: group)
     }
 
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { endDrag() }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { endDrag() }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = dragTouch, touches.contains(touch) else { return }
+        endDrag()
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = dragTouch, touches.contains(touch) else { return }
+        endDrag()
+    }
 
     private func endDrag() {
+        dragTouch = nil
         activeGroup = nil
+        refresh()
+    }
+
+    /// Rotation, resize or the app leaving the foreground: stop a drag or pinch in progress and
+    /// forget the fingers, keeping the editor open. Re-enabling the recognizer cancels its gesture.
+    func cancelInteraction() {
+        activeGroup = nil
+        dragTouch = nil
+        pinchGroup = nil
+        if let pinchGesture, pinchGesture.isEnabled {
+            pinchGesture.isEnabled = false
+            pinchGesture.isEnabled = true
+        }
         refresh()
     }
 
@@ -2096,12 +2285,19 @@ final class LayoutEditorView: UIView {
         guard let overlay else { return }
         switch recognizer.state {
         case .began:
-            pinchGroup = overlay.group(at: recognizer.location(in: self)) ?? lastGroup
-            if let pinchGroup { scaleAtStart = overlay.placement(of: pinchGroup).scale }
+            let location = recognizer.location(in: self)
+            guard !bar.frame.contains(location), let group = overlay.group(at: location) ?? lastGroup else { return }
+            pinchGroup = group
+            scaleAtStart = overlay.placement(of: group).scale
+            // the pinch owns both fingers now; don't leave a drag armed from the first one
+            activeGroup = nil
+            dragTouch = nil
         case .changed:
             guard let pinchGroup else { return }
+            let rawScale = recognizer.scale
+            guard rawScale.isFinite, rawScale > 0 else { return }
             var placement = overlay.placement(of: pinchGroup)
-            placement.scale = min(max(scaleAtStart * recognizer.scale, 0.6), 1.8)
+            placement.scale = min(max(scaleAtStart * rawScale, 0.6), 1.8)
             overlay.setPlacement(placement, of: pinchGroup)
             // with the grid on: whole grid steps wide, the corner on the grid
             if LayoutGrid.size > 0, pinchGroup != .hud {
@@ -2111,7 +2307,6 @@ final class LayoutEditorView: UIView {
             }
         default:
             pinchGroup = nil
-            activeGroup = nil
         }
         refresh()
     }
@@ -2127,6 +2322,7 @@ final class LayoutEditorView: UIView {
     private func updateGameOnly() {
         var config = forGame ? UIButton.Configuration.filled() : UIButton.Configuration.gray()
         config.title = L("This game only")
+        config.titleLineBreakMode = .byTruncatingTail
         config.image = UIImage(systemName: forGame ? "checkmark.circle.fill" : "circle")
         config.imagePadding = 4
         config.cornerStyle = .capsule

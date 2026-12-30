@@ -188,30 +188,49 @@ private final class ThemeXML: NSObject, XMLParserDelegate {
     }
 }
 
-/// The home music of the Vita (ATRAC9 file from the firmware or a theme), decoded to a WAV once and played in a loop.
-/// MenuMusic uses it instead of the generated songs when Settings > Music asks for it.
+/// The home music of the Vita (ATRAC9 file from the firmware or a theme, or the bundled real Vita BGM),
+/// decoded to a WAV once and played in a loop. MenuMusic uses it by default instead of the generated songs.
 @MainActor
 final class VitaBGM {
     static let shared = VitaBGM()
 
     private var player: AVAudioPlayer?
     private var loadedSource = ""
-    private var failedSource = ""
+    private var failedSources: Set<String> = []
     private var loading = false
     private var wantsToPlay = false
 
-    /// Where the music would come from, nil when the Vita music isn't used (setting off) or not available
+    /// Default on (nil means the player never changed the setting).
+    private var enabled: Bool {
+        UserDefaults.standard.object(forKey: "v3k.vitaMusic") as? Bool ?? true
+    }
+
+    /// Real Vita home music, in priority order: the selected theme's own BGM, the firmware's
+    /// pd0/data/systembgm/home.at9, then the bundled real Vita home BGM. The generated songs are only
+    /// used when all of these are missing or cannot be decoded.
+    private var candidates: [String] {
+        var list: [String] = []
+        func add(_ path: String?) {
+            guard let path, !path.isEmpty, !list.contains(path), !failedSources.contains(path) else { return }
+            list.append(path)
+        }
+        add(VitaTheme.current().music)
+        add(VitaFirmware.exists(VitaFirmware.defaultMusicPath) ? VitaFirmware.defaultMusicPath : nil)
+        add(Bundle.main.path(forResource: "menu-music", ofType: "m4a"))
+        return list
+    }
+
+    /// Where the music comes from, nil only when the setting is off or no real audio is available
     var source: String? {
-        guard UserDefaults.standard.bool(forKey: "v3k.vitaMusic") else { return nil }
-        guard let path = VitaTheme.current().music ?? (VitaFirmware.exists(VitaFirmware.defaultMusicPath) ? VitaFirmware.defaultMusicPath : nil) else { return nil }
-        return path == failedSource ? nil : path
+        guard enabled else { return nil }
+        return candidates.first
     }
 
     var isActive: Bool { source != nil }
 
     func play(volume: Double) {
-        guard let source else { return }
         wantsToPlay = true
+        guard let source else { return }
         if loadedSource == source, let player {
             player.volume = Float(volume)
             if !player.isPlaying { player.play() }
@@ -219,7 +238,7 @@ final class VitaBGM {
         }
         guard !loading else { return }
         loading = true
-        let input = VitaFirmware.absolute(source)
+        let input = source.hasPrefix("/") ? source : VitaFirmware.absolute(source)
         DispatchQueue.global(qos: .utility).async {
             let output = Self.cachedWav(for: input)
             DispatchQueue.main.async {
@@ -236,9 +255,14 @@ final class VitaBGM {
     private func finishLoading(source: String, wav: String?, volume: Double) {
         loading = false
         guard let wav, let newPlayer = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: wav)) else {
-            v3k_log_ui("Vita music: could not decode \(source)")
-            failedSource = source
-            MenuMusic.shared.settingsChanged() // back to the generated songs
+            v3k_log_ui("Vita music: could not play \(source)")
+            failedSources.insert(source)
+            if wantsToPlay, self.source != nil {
+                // Try the next real source (e.g. firmware AT9 failed, bundled real BGM next)
+                play(volume: volume)
+            } else {
+                MenuMusic.shared.settingsChanged() // no real audio: the generated songs are the fallback
+            }
             return
         }
         newPlayer.numberOfLoops = -1
@@ -247,7 +271,7 @@ final class VitaBGM {
         player = newPlayer
         loadedSource = source
         v3k_log_ui("Vita music: playing \(source)")
-        if wantsToPlay { newPlayer.play() }
+        if wantsToPlay, self.source == source { newPlayer.play() }
     }
 
     /// nonisolated: runs on a background queue

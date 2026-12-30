@@ -535,7 +535,8 @@ final class MacroButtonView: UIView {
     init(macro: TouchMacro, tint: UIColor) {
         self.macro = macro
         super.init(frame: .zero)
-        isMultipleTouchEnabled = false
+        // One finger owns the macro; extra touches are tracked so they can be ignored, not steal it.
+        isMultipleTouchEnabled = true
         label.text = macro.name
         label.font = .systemFont(ofSize: 14, weight: .heavy)
         label.adjustsFontSizeToFitWidth = true
@@ -592,7 +593,7 @@ final class MacroButtonView: UIView {
     func releaseIfHeld() {
         latched = false
         hold(false)
-        if touch != nil {
+        if macro.look != .none {
             mouse?.end()
             steer(0, 0)
         }
@@ -637,7 +638,18 @@ final class MacroButtonView: UIView {
         if !macro.toggle { hold(false) }
     }
 
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { touchesEnded(touches, with: event) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch, touches.contains(touch) else { return }
+        // Cancellation (rotation, background, system gesture) releases even a latched toggle, so no
+        // input stays stuck down after the touch is gone.
+        latched = false
+        self.touch = nil
+        if macro.look != .none {
+            mouse?.end()
+            steer(0, 0)
+        }
+        hold(false)
+    }
 }
 
 // MARK: - Settings › Controls › Macro buttons

@@ -285,7 +285,7 @@ struct VitaHomeView: View {
 
     @EnvironmentObject private var model: LibraryModel
     @ObservedObject private var builtinJIT = BuiltinJIT.shared
-    @AppStorage("v3k.vitaHome") private var vitaHome = false
+    @AppStorage("v3k.vitaHome") private var vitaHome = true
     @AppStorage("v3k.vitaHome.lockScreen") private var showStartScreen = true
     @AppStorage("v3k.vitaHome.theme") private var themeId = VitaTheme.defaultId
     @AppStorage("v3k.favorites") private var favoritesRaw = ""
@@ -342,7 +342,10 @@ struct VitaHomeView: View {
 
                 if let selected = openApp {
                     let app = model.apps.first { $0.id == selected.id } ?? selected
-                    Peelable(fold: space.len(44), onPeeled: { openApp = nil }) {
+                    Peelable(fold: space.len(44), onPeeled: {
+                        VitaSFX.shared.play(.returnHome)
+                        openApp = nil
+                    }) {
                         VitaLiveArea(app: app, space: space, theme: theme,
                                      start: { launch(app) }, info: { infoApp = app }, settings: { onDetails(app) })
                     }
@@ -353,7 +356,10 @@ struct VitaHomeView: View {
 
 
                 if let kind = panel {
-                    Peelable(fold: space.len(44), onPeeled: { panel = nil }) {
+                    Peelable(fold: space.len(44), onPeeled: {
+                        VitaSFX.shared.play(.returnHome)
+                        panel = nil
+                    }) {
                         VitaPanel(kind: kind, space: space, model: model, notices: notices, close: { withAnimation(.easeOut(duration: 0.2)) { panel = nil } },
                                   importFiles: onImportFiles, importFolder: onImportFolder, enterZrif: onEnterZrif)
                     }
@@ -362,7 +368,10 @@ struct VitaHomeView: View {
                 }
 
                 if searching {
-                    VitaSearch(apps: apps, space: space, close: { withAnimation(.easeOut(duration: 0.2)) { searching = false } }) { app in
+                    VitaSearch(apps: apps, space: space, close: {
+                        VitaSFX.shared.play(.returnHome)
+                        withAnimation(.easeOut(duration: 0.2)) { searching = false }
+                    }) { app in
                         withAnimation(.easeOut(duration: 0.2)) { searching = false }
                         open(app)
                     }
@@ -371,7 +380,10 @@ struct VitaHomeView: View {
                 }
 
                 if locked && showStartScreen {
-                    Peelable(fold: space.len(44), onPeeled: { locked = false }) {
+                    Peelable(fold: space.len(44), onPeeled: {
+                        VitaSFX.shared.play(.returnHome)
+                        locked = false
+                    }) {
                         VitaStartScreen(space: space, theme: theme)
                     }
                     .zIndex(5)
@@ -425,6 +437,9 @@ struct VitaHomeView: View {
         .onValueChange(of: pages.count) { _, count in
             if page >= count { page = max(count - 1, 0) }
         }
+        .onValueChange(of: page) { old, new in
+            if old != new { VitaSFX.shared.play(.pageSwipe) }
+        }
     }
 
     @ViewBuilder
@@ -445,15 +460,20 @@ struct VitaHomeView: View {
 
     private func tap(_ item: VitaHomeItem) {
         switch item {
-        case .game(let app): open(app)
-        case .search: withAnimation(.easeOut(duration: 0.2)) { searching = true }
+        case .game(let app):
+            open(app)
+        case .search:
+            VitaSFX.shared.play(.itemTap)
+            withAnimation(.easeOut(duration: 0.2)) { searching = true }
         case .contentManager: openPanel(.contentManager)
         case .trophies: openPanel(.trophies)
         case .recompStore: openPanel(.recompStore)
         case .settings: openPanel(.settings)
         case .themes: openPanel(.themes)
         case .music: openPanel(.music)
-        case .classicLibrary: vitaHome = false
+        case .classicLibrary:
+            VitaSFX.shared.play(.itemTap)
+            vitaHome = false
         }
     }
 
@@ -476,6 +496,7 @@ struct VitaHomeView: View {
     }
 
     private func openPanel(_ kind: VitaPanelKind) {
+        VitaSFX.shared.play(.itemTap)
         withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { panel = kind }
     }
 
@@ -496,10 +517,12 @@ struct VitaHomeView: View {
 
     private func open(_ app: GameApp) {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred(intensity: 0.9)
+        VitaSFX.shared.play(.iconSpin)
         withAnimation(.spring(response: 0.48, dampingFraction: 0.84)) { openApp = app }
     }
 
     private func launch(_ app: GameApp) {
+        VitaSFX.shared.play(.launchApp)
         onLaunch(app)
         // Back on the home screen (not this LiveArea) when the game ends
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { openApp = nil }
@@ -540,8 +563,8 @@ struct VitaHomeView: View {
 
 // MARK: - Wallpaper
 
-/// The theme's wallpaper for the page; the default theme is the Vita's blue with the PlayStation shapes
-/// drifting behind the bubbles
+/// The theme's wallpaper for the page; the default theme is the Vita's blue wave artwork, still behind
+/// the floating bubbles
 struct VitaWallpaper: View {
     let theme: VitaTheme
     let page: Int
@@ -551,8 +574,9 @@ struct VitaWallpaper: View {
     var body: some View {
         ZStack {
             if let id = theme.style {
-                if id == "shapes" {
-                    VitaDefaultBackground(animated: animated)
+                if id == "vita" || id == "shapes" {
+                    // The official default Vita wave background is static artwork, not plotted dots
+                    VitaDefaultBackground()
                 } else if let style = VitaBackgroundStyle.all.first(where: { $0.id == id }) {
                     VitaStyledBackground(style: style, animated: animated)
                 }
@@ -1399,80 +1423,120 @@ struct VitaStyledBackground: View {
     }
 }
 
-/// The default Vita home background: deep blue light with the four PlayStation shapes floating slowly
+/// The default PS Vita home background: blue wave ribbons and light in the style of the console's
+/// default theme, drawn as still artwork. No floating dots, particles or random shapes; it stays
+/// still like the console's own background and lets the glossy app bubbles be the moving elements.
 struct VitaDefaultBackground: View {
     var animated = true
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private struct Floater {
-        let kind: Int // 0 triangle, 1 circle, 2 cross, 3 square
-        let x: CGFloat, y: CGFloat, size: CGFloat
-        let speed: Double, phase: Double, spin: Double
-    }
-
-    private static let shapes: [Floater] = {
-        var generator = SystemRandomNumberGenerator()
-        return (0..<22).map { i in
-            Floater(kind: i % 4,
-                  x: CGFloat.random(in: 0...1, using: &generator),
-                  y: CGFloat.random(in: 0...1, using: &generator),
-                  size: CGFloat.random(in: 0.05...0.16, using: &generator),
-                  speed: Double.random(in: 0.006...0.018, using: &generator),
-                  phase: Double.random(in: 0...(2 * .pi), using: &generator),
-                  spin: Double.random(in: -0.15...0.15, using: &generator))
-        }
-    }()
-
-    // stops while a game runs (the library window is only hidden then)
-    @ObservedObject private var libraryShown = BackgroundMotion.shared
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: !animated || reduceMotion || !libraryShown.active)) { timeline in
-            Canvas { context, size in
-                let t = timeline.date.timeIntervalSinceReferenceDate
-                // Light from the top left fading to the Vita's deep blue
-                context.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(
-                    Gradient(colors: [Color(red: 0.36, green: 0.62, blue: 0.86), Color(red: 0.10, green: 0.30, blue: 0.62), Color(red: 0.03, green: 0.10, blue: 0.30)]),
-                    startPoint: .zero, endPoint: CGPoint(x: size.width * 0.6, y: size.height)))
-                context.fill(Path(ellipseIn: CGRect(x: -size.width * 0.2, y: -size.height * 0.6, width: size.width * 1.1, height: size.height * 1.2)),
-                             with: .radialGradient(Gradient(colors: [.white.opacity(0.22), .clear]),
-                                                   center: CGPoint(x: size.width * 0.25, y: 0), startRadius: 0, endRadius: size.width * 0.6))
-                for shape in Self.shapes {
-                    let side = shape.size * size.height
-                    // Each shape rises slowly and sways; it comes back at the bottom when it leaves the top
-                    var y = (shape.y - CGFloat(t * shape.speed).truncatingRemainder(dividingBy: 1.3))
-                    if y < -0.15 { y += 1.3 }
-                    let x = shape.x + CGFloat(sin(t * 0.2 + shape.phase)) * 0.02
-                    let center = CGPoint(x: x * size.width, y: y * size.height)
-                    var local = context
-                    local.translateBy(x: center.x, y: center.y)
-                    local.rotate(by: .radians(t * shape.spin + shape.phase))
-                    local.opacity = 0.16
-                    local.stroke(path(kind: shape.kind, side: side), with: .color(.white), lineWidth: max(side * 0.07, 2))
-                }
-            }
+        Canvas(opaque: true) { context, size in
+            draw(&context, size: size)
         }
         .ignoresSafeArea()
     }
 
-    private func path(kind: Int, side: CGFloat) -> Path {
-        let r = side / 2
-        var p = Path()
-        switch kind {
-        case 0:
-            p.move(to: CGPoint(x: 0, y: -r))
-            p.addLine(to: CGPoint(x: r * 0.95, y: r * 0.7))
-            p.addLine(to: CGPoint(x: -r * 0.95, y: r * 0.7))
-            p.closeSubpath()
-        case 1:
-            p.addEllipse(in: CGRect(x: -r, y: -r, width: side, height: side))
-        case 2:
-            p.move(to: CGPoint(x: -r, y: -r)); p.addLine(to: CGPoint(x: r, y: r))
-            p.move(to: CGPoint(x: r, y: -r)); p.addLine(to: CGPoint(x: -r, y: r))
-        default:
-            p.addRect(CGRect(x: -r * 0.85, y: -r * 0.85, width: side * 0.85, height: side * 0.85))
+    private func draw(_ context: inout GraphicsContext, size: CGSize) {
+        let w = max(size.width, 1), h = max(size.height, 1)
+        let rect = CGRect(origin: .zero, size: size)
+        // Deep Vita blue with a luminous sky-blue upper left and a darker ocean floor
+        context.fill(Path(rect), with: .linearGradient(
+            Gradient(stops: [
+                .init(color: Color(red: 0.10, green: 0.38, blue: 0.78), location: 0.0),
+                .init(color: Color(red: 0.045, green: 0.24, blue: 0.62), location: 0.44),
+                .init(color: Color(red: 0.02, green: 0.12, blue: 0.40), location: 0.78),
+                .init(color: Color(red: 0.008, green: 0.045, blue: 0.18), location: 1.0),
+            ]), startPoint: CGPoint(x: w * 0.12, y: 0), endPoint: CGPoint(x: w * 0.82, y: h)))
+
+        // Soft studio light from the upper right and left, like the glow behind the wave
+        context.fill(Path(ellipseIn: CGRect(x: w * 0.48, y: -h * 0.72, width: w * 1.05, height: h * 1.55)),
+                     with: .radialGradient(Gradient(colors: [Color(red: 0.55, green: 0.86, blue: 1.0).opacity(0.34), .clear]),
+                                           center: CGPoint(x: w * 0.96, y: h * 0.02), startRadius: 0, endRadius: w * 0.72))
+        context.fill(Path(ellipseIn: CGRect(x: -w * 0.35, y: -h * 0.9, width: w * 0.95, height: h * 1.8)),
+                     with: .radialGradient(Gradient(colors: [Color(red: 0.30, green: 0.68, blue: 1.0).opacity(0.24), .clear]),
+                                           center: CGPoint(x: 0, y: h * 0.2), startRadius: 0, endRadius: w * 0.58))
+
+        // Wide translucent flowing wave bands, the signature of the Vita's default wallpaper
+        let bands: [(base: CGFloat, amp: CGFloat, phase: CGFloat, thick: CGFloat, top: Color, bottom: Color, opacity: Double)] = [
+            (0.27, 0.105, 0.2, 0.16, Color(red: 0.40, green: 0.80, blue: 1.0), Color(red: 0.10, green: 0.42, blue: 0.86), 0.20),
+            (0.43, 0.145, 1.35, 0.22, Color(red: 0.28, green: 0.72, blue: 1.0), Color(red: 0.04, green: 0.22, blue: 0.62), 0.26),
+            (0.61, 0.155, 2.35, 0.24, Color(red: 0.46, green: 0.84, blue: 1.0), Color(red: 0.02, green: 0.16, blue: 0.50), 0.22),
+            (0.80, 0.120, 3.30, 0.20, Color(red: 0.15, green: 0.54, blue: 0.96), Color(red: 0.01, green: 0.08, blue: 0.30), 0.25),
+            (0.98, 0.090, 4.15, 0.18, Color(red: 0.30, green: 0.68, blue: 1.0), Color(red: 0.005, green: 0.035, blue: 0.16), 0.24),
+        ]
+        for (index, band) in bands.enumerated() {
+            let ribbon = waveRibbon(size: size, base: band.base, amp: band.amp, phase: band.phase, thickness: band.thick * h)
+            var local = context
+            local.opacity = band.opacity
+            local.fill(ribbon, with: .linearGradient(Gradient(colors: [band.top, band.bottom]),
+                                                     startPoint: CGPoint(x: 0, y: (band.base - band.amp) * h),
+                                                     endPoint: CGPoint(x: w, y: (band.base + band.amp + band.thick) * h)))
+            // Glassy crest along the upper edge of each band
+            let crest = waveLine(size: size, base: band.base, amp: band.amp, phase: band.phase, yOffset: 0)
+            context.stroke(crest, with: .linearGradient(
+                Gradient(colors: [Color.white.opacity(0.0), Color(red: 0.72, green: 0.93, blue: 1.0).opacity(index == 1 ? 0.50 : 0.30), Color.white.opacity(0.04)]),
+                startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: w, y: 0)),
+                style: StrokeStyle(lineWidth: max(h * (index == 1 ? 0.017 : 0.010), 1.2), lineCap: .round))
+            // Lower bounce reflection, subtle and broken up by the next wave
+            let under = waveLine(size: size, base: band.base, amp: band.amp, phase: band.phase, yOffset: band.thick * h)
+            context.stroke(under, with: .color(Color(red: 0.02, green: 0.12, blue: 0.40).opacity(0.20)),
+                           style: StrokeStyle(lineWidth: max(h * 0.012, 1), lineCap: .round))
         }
-        return p
+
+        // A final broad wave of light across the lower third, fading into the corners
+        let glow = waveLine(size: size, base: 0.69, amp: 0.12, phase: 2.8, yOffset: h * 0.04)
+        context.stroke(glow, with: .linearGradient(
+            Gradient(colors: [.clear, Color(red: 0.62, green: 0.90, blue: 1.0).opacity(0.22), .clear]),
+            startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: w, y: 0)),
+            style: StrokeStyle(lineWidth: h * 0.075, lineCap: .round))
+
+        // Gentle vignette so bubble labels read cleanly and the artwork stays behind the UI
+        context.fill(Path(rect), with: .radialGradient(
+            Gradient(stops: [.init(color: .clear, location: 0.52), .init(color: Color.black.opacity(0.28), location: 1.0)]),
+            center: CGPoint(x: w * 0.5, y: h * 0.46), startRadius: 0, endRadius: max(w, h) * 0.72))
+    }
+
+    private func wavePoints(size: CGSize, base: CGFloat, amp: CGFloat, phase: CGFloat, yOffset: CGFloat = 0) -> (CGPoint, CGPoint, CGPoint, CGPoint, CGPoint, CGPoint, CGPoint, CGPoint, CGPoint, CGPoint) {
+        let w = size.width, h = size.height
+        let y = base * h + yOffset
+        let a = amp * h
+        let p0 = CGPoint(x: -w * 0.10, y: y + sin(phase) * a * 0.55)
+        let p1 = CGPoint(x: w * 0.38, y: y - sin(phase + 0.70) * a * 0.70)
+        let p2 = CGPoint(x: w * 0.72, y: y + cos(phase) * a * 0.35)
+        let p3 = CGPoint(x: w * 1.12, y: y - sin(phase + 0.50) * a * 0.45)
+        let c01 = CGPoint(x: w * 0.10, y: y - a * 1.55)
+        let c02 = CGPoint(x: w * 0.25, y: y + a * 1.45)
+        let c12a = CGPoint(x: w * 0.52, y: y - a * 1.60)
+        let c12b = CGPoint(x: w * 0.64, y: y + a * 1.45)
+        let c23a = CGPoint(x: w * 0.86, y: y - a * 1.35)
+        let c23b = CGPoint(x: w * 1.00, y: y + a * 1.05)
+        return (p0, p1, p2, p3, c01, c02, c12a, c12b, c23a, c23b)
+    }
+
+    private func waveLine(size: CGSize, base: CGFloat, amp: CGFloat, phase: CGFloat, yOffset: CGFloat = 0) -> Path {
+        let pts = wavePoints(size: size, base: base, amp: amp, phase: phase, yOffset: yOffset)
+        var path = Path()
+        path.move(to: pts.0)
+        path.addCurve(to: pts.1, control1: pts.4, control2: pts.5)
+        path.addCurve(to: pts.2, control1: pts.6, control2: pts.7)
+        path.addCurve(to: pts.3, control1: pts.8, control2: pts.9)
+        return path
+    }
+
+    private func waveRibbon(size: CGSize, base: CGFloat, amp: CGFloat, phase: CGFloat, thickness: CGFloat) -> Path {
+        let pts = wavePoints(size: size, base: base, amp: amp, phase: phase)
+        let lower = wavePoints(size: size, base: base, amp: amp, phase: phase, yOffset: thickness)
+        var path = Path()
+        path.move(to: pts.0)
+        path.addCurve(to: pts.1, control1: pts.4, control2: pts.5)
+        path.addCurve(to: pts.2, control1: pts.6, control2: pts.7)
+        path.addCurve(to: pts.3, control1: pts.8, control2: pts.9)
+        path.addLine(to: lower.3)
+        path.addCurve(to: lower.2, control1: lower.9, control2: lower.8)
+        path.addCurve(to: lower.1, control1: lower.7, control2: lower.6)
+        path.addCurve(to: lower.0, control1: lower.5, control2: lower.4)
+        path.closeSubpath()
+        return path
     }
 }
 
@@ -1502,35 +1566,46 @@ private struct VitaHomePage<MenuContent: View>: View {
     }
 }
 
-/// Bubbles bob gently, each at its own pace (an animation that runs by itself, not a redraw every frame:
-/// per-frame redraws made taps unreliable)
+/// Bubbles float and wobble gently, each at its own pace. A repeated SwiftUI animation keeps the
+/// timeline off the main redraw path (per-frame redraws made taps unreliable).
 private struct VitaFloat: ViewModifier {
     let amount: CGFloat
     let seed: Int
-    @State private var up = false
+    @State private var floating = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
+        let phase = Double(seed)
         content
-            .offset(y: reduceMotion ? 0 : (up ? -amount : amount))
+            .offset(x: reduceMotion ? 0 : (floating ? amount * 0.55 : -amount * 0.55),
+                    y: reduceMotion ? 0 : (floating ? amount : -amount))
+            .rotationEffect(.degrees(reduceMotion ? 0 : (floating ? 1.8 : -1.8)), anchor: .center)
+            .rotation3DEffect(.degrees(reduceMotion ? 0 : (floating ? 5.5 : -5.5)),
+                              axis: (x: CGFloat(sin(phase * 1.7)), y: CGFloat(cos(phase * 1.3)), z: 0))
+            .scaleEffect(reduceMotion ? 1 : (floating ? 1.012 : 0.988))
             .onAppear {
                 guard !reduceMotion else { return }
-                withAnimation(.easeInOut(duration: 2.0 + Double(seed % 5) * 0.35).repeatForever(autoreverses: true).delay(Double(seed % 7) * 0.2)) {
-                    up = true
+                floating = false
+                withAnimation(.easeInOut(duration: 1.8 + Double(seed % 5) * 0.27)
+                    .repeatForever(autoreverses: true)
+                    .delay(Double(seed % 7) * 0.18)) {
+                    floating = true
                 }
             }
     }
 }
 
-/// Press feedback of a bubble: it squashes while the finger is on it
+/// Press feedback of a bubble: it squashes into its glass sphere while the finger is on it, then
+/// springs back with a little three-dimensional bounce
 private struct VitaBubbleButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            // squashes under the finger, then springs back past its size when let go
-            .scaleEffect(configuration.isPressed ? 0.86 : 1)
-            .brightness(configuration.isPressed ? 0.06 : 0)
-            .shadow(color: .white.opacity(configuration.isPressed ? 0.55 : 0), radius: configuration.isPressed ? 14 : 0)
-            .animation(configuration.isPressed ? .easeOut(duration: 0.12) : .spring(response: 0.36, dampingFraction: 0.45), value: configuration.isPressed)
+            .scaleEffect(x: configuration.isPressed ? 0.93 : 1, y: configuration.isPressed ? 0.88 : 1)
+            .rotation3DEffect(.degrees(configuration.isPressed ? 6 : 0), axis: (x: 1, y: 0, z: 0))
+            .brightness(configuration.isPressed ? 0.05 : 0)
+            .saturation(configuration.isPressed ? 1.08 : 1)
+            .shadow(color: .black.opacity(configuration.isPressed ? 0.22 : 0), radius: configuration.isPressed ? 5 : 0, y: configuration.isPressed ? 2 : 0)
+            .animation(configuration.isPressed ? .easeOut(duration: 0.1) : .spring(response: 0.38, dampingFraction: 0.42), value: configuration.isPressed)
             .onValueChange(of: configuration.isPressed) { _, pressed in
                 if pressed { UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.8) }
             }
@@ -1559,7 +1634,7 @@ struct VitaBubbleView: View {
         let d = space.len(VitaHomeLayout.bubble)
         // The name overlaps the lower edge of the bubble, as on the Vita
         VStack(spacing: -space.len(20)) {
-            ZStack {
+            VitaSphere(d: d) {
                 switch item {
                 case .game(let app):
                     if let icon = app.icon {
@@ -1585,13 +1660,7 @@ struct VitaBubbleView: View {
                 case .classicLibrary:
                     systemIcon("square.grid.2x2.fill", [Color(red: 0.55, green: 0.6, blue: 0.95), Color(red: 0.25, green: 0.3, blue: 0.7)])
                 }
-                VitaGloss(d: d)
             }
-            .frame(width: d, height: d)
-            .clipShape(Circle())
-            .overlay(Circle().strokeBorder(LinearGradient(colors: [.white.opacity(0.95), .white.opacity(0.3)], startPoint: .top, endPoint: .bottom),
-                                           lineWidth: max(space.len(3), 1.5)))
-            .shadow(color: .black.opacity(0.35), radius: space.len(8), y: space.len(5))
 
             // One line, as on the Vita: long names shrink a little, then end in "…", so they never run
             // into the bubbles of the next row or the names beside them
@@ -1616,6 +1685,102 @@ struct VitaBubbleView: View {
                 .font(.system(size: space.len(48), weight: .semibold))
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+        }
+    }
+}
+
+/// A real three-dimensional glass sphere: its icon lives inside a rounded volume with spherical
+/// falloff (bright upper-left, dark lower-right limb), a focused specular window, a lower bounce
+/// reflection, a light-catching rim that only catches one side, and depth shadows underneath. It has
+/// no flat uniform bright border; the volume comes from layered shading and refraction.
+struct VitaSphere<Content: View>: View {
+    let d: CGFloat
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ZStack {
+            // Floating depth: a soft contact shadow on the wallpaper below the sphere
+            Ellipse()
+                .fill(RadialGradient(colors: [.black.opacity(0.42), .black.opacity(0.14), .clear],
+                                     center: .center, startRadius: 0, endRadius: d * 0.46))
+                .frame(width: d * 0.88, height: d * 0.42)
+                .blur(radius: d * 0.055)
+                .offset(x: d * 0.025, y: d * 0.31)
+
+            ZStack {
+                content()
+                    .frame(width: d, height: d)
+                    .clipped()
+
+                // Spherical body shading across the icon: light from the upper left, dark lower right
+                Circle().fill(RadialGradient(stops: [
+                    .init(color: .white.opacity(0.36), location: 0.0),
+                    .init(color: .white.opacity(0.10), location: 0.16),
+                    .init(color: .clear, location: 0.36),
+                    .init(color: .black.opacity(0.05), location: 0.56),
+                    .init(color: .black.opacity(0.32), location: 0.82),
+                    .init(color: .black.opacity(0.56), location: 1.0),
+                ], center: UnitPoint(x: 0.31, y: 0.22), startRadius: 0, endRadius: d * 0.82))
+
+                // Darker limb: the sphere curves away from the viewer at every edge
+                Circle().fill(RadialGradient(stops: [
+                    .init(color: .clear, location: 0.60),
+                    .init(color: .black.opacity(0.14), location: 0.84),
+                    .init(color: .black.opacity(0.46), location: 1.0),
+                ], center: .center, startRadius: 0, endRadius: d * 0.52))
+
+                // Internal bounce light from the wallpaper on the lower right
+                Circle().fill(RadialGradient(colors: [Color(red: 0.50, green: 0.82, blue: 1.0).opacity(0.32), .clear],
+                                             center: UnitPoint(x: 0.68, y: 0.94), startRadius: 0, endRadius: d * 0.46))
+                    .blendMode(.screen)
+
+                // Main glass highlight, tilted with the sphere's curvature
+                Ellipse()
+                    .fill(LinearGradient(colors: [.white.opacity(0.82), .white.opacity(0.18), .white.opacity(0)],
+                                         startPoint: .top, endPoint: .bottom))
+                    .frame(width: d * 0.41, height: d * 0.21)
+                    .rotationEffect(.degrees(-27))
+                    .offset(x: -d * 0.15, y: -d * 0.265)
+                    .blur(radius: max(d * 0.01, 0.6))
+
+                // Small hot spot in the highlight
+                Ellipse()
+                    .fill(.white.opacity(0.88))
+                    .frame(width: d * 0.075, height: d * 0.036)
+                    .rotationEffect(.degrees(-27))
+                    .offset(x: d * 0.015, y: -d * 0.36)
+                    .blur(radius: max(d * 0.004, 0.4))
+
+                // Narrow curved reflection opposite the key light, the giveaway of real glass
+                Capsule()
+                    .fill(LinearGradient(colors: [.clear, Color(red: 0.66, green: 0.91, blue: 1.0).opacity(0.58), .white.opacity(0.2)],
+                                         startPoint: .leading, endPoint: .trailing))
+                    .frame(width: d * 0.32, height: d * 0.052)
+                    .rotationEffect(.degrees(-27))
+                    .offset(x: d * 0.155, y: d * 0.345)
+                    .blur(radius: max(d * 0.006, 0.5))
+                    .blendMode(.screen)
+
+                // Rim light catches the top-left edge and fades away; a cool counter-rim sits bottom-right
+                Circle().strokeBorder(AngularGradient(gradient: Gradient(stops: [
+                    .init(color: .white.opacity(0.70), location: 0.0),
+                    .init(color: .white.opacity(0.10), location: 0.20),
+                    .init(color: .clear, location: 0.48),
+                    .init(color: Color(red: 0.50, green: 0.80, blue: 1.0).opacity(0.30), location: 0.76),
+                    .init(color: .white.opacity(0.62), location: 1.0),
+                ]), center: .center), lineWidth: max(d * 0.012, 1))
+                    .blur(radius: max(d * 0.003, 0.3))
+                    .blendMode(.screen)
+
+                // An inner dark occlusion line keeps the rim from reading as a painted border
+                Circle().strokeBorder(Color.black.opacity(0.24), lineWidth: max(d * 0.01, 0.8))
+                    .padding(max(d * 0.008, 0.6))
+            }
+            .frame(width: d, height: d)
+            .clipShape(Circle())
+            .compositingGroup()
+            .shadow(color: .black.opacity(0.48), radius: d * 0.085, x: d * 0.015, y: d * 0.055)
+            .shadow(color: .black.opacity(0.20), radius: d * 0.025, x: 0, y: d * 0.015)
         }
     }
 }
@@ -2673,9 +2838,9 @@ struct VitaPanel: View {
     let enterZrif: () -> Void
 
     @AppStorage("v3k.vitaHome.theme") private var themeId = VitaTheme.defaultId
-    @AppStorage("v3k.vitaMusic") private var vitaMusic = false
+    @AppStorage("v3k.vitaMusic") private var vitaMusic = true
     @AppStorage("v3k.musicEnabled") private var musicEnabled = true
-    @AppStorage("v3k.vitaHome") private var vitaHome = false
+    @AppStorage("v3k.vitaHome") private var vitaHome = true
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -2859,11 +3024,11 @@ struct VitaPanel: View {
                 musicEnabled.toggle()
                 MenuMusic.shared.settingsChanged()
             }
-            row("opticaldisc", "Use the PS Vita home music", vitaMusic ? "On: the firmware's own music" : "Off: songs made on your device") {
+            row("opticaldisc", "Use the PS Vita home music", vitaMusic ? "On: real PS Vita home music" : "Off: songs made on your device") {
                 vitaMusic.toggle()
                 MenuMusic.shared.settingsChanged()
             }
-            row("forward.fill", "Next song", "Skip to a new generated song") { MenuMusic.shared.skip() }
+            row("forward.fill", "Next song", "Skip to the next generated song when fallback music is playing") { MenuMusic.shared.skip() }
         }
         .padding(.horizontal, space.len(40)).padding(.vertical, space.len(18))
         .frame(maxWidth: space.len(820))

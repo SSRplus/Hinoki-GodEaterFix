@@ -721,12 +721,12 @@ final class MenuMusic: ObservableObject {
     }
 
     private func updateTitle() {
-        guard let synth else { return }
         if VitaBGM.shared.isActive {
             if nowPlaying != "PS Vita home music" { nowPlaying = "PS Vita home music" }
             if styleName != "PS Vita" { styleName = "PS Vita" }
             return
         }
+        guard let synth else { return }
         let title = songTitle(seed: synth.seed)
         if title != nowPlaying { nowPlaying = title }
         let style = musicStyles[min(synth.styleIndex, musicStyles.count - 1)].name

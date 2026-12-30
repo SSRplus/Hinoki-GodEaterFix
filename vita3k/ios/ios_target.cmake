@@ -57,6 +57,7 @@ set(VITA3K_IOS_SWIFT_SOURCES
 	ios/ui/SessionRecap.swift
 	ios/ui/CrashGuard.swift
 	ios/ui/AnimatedBackground.swift
+	ios/ui/VitaAudio.swift
 	ios/ui/VitaHomeView.swift
 	ios/ui/VitaHomeScreen.swift
 	ios/ui/VitaCustomThemes.swift
@@ -87,10 +88,9 @@ add_executable(vita3k MACOSX_BUNDLE
 	ios/ramhelper/protocol.h
 	ios/bridge/vita3k_bridge.cpp
 	ios/bridge/vita3k_bridge.h
-	ios/n3ds/n3ds.cpp
+	# 3DS is excluded from this build: keep the C API linkable as an unavailable stub.
+	ios/n3ds/n3ds_stub.cpp
 	ios/n3ds/n3ds.h
-	ios/n3ds/ctr_crypto.cpp
-	ios/n3ds/ctr_crypto.h
 	ios/patcher/xdelta_patch.cpp
 	ios/patcher/xdelta_patch.h
 	ios/patcher/rom_patch.cpp
