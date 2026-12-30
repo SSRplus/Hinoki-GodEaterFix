@@ -24,7 +24,7 @@ add_custom_command(
 	COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/shaders-builtin" "$<TARGET_FILE_DIR:vita3k>/shaders-builtin"
 	COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/icons" "$<TARGET_FILE_DIR:vita3k>/icons"
 	# Real PS Vita interface sounds and home music (AAC, converted from the original Vita audio)
-	COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets/audio" "$<TARGET_FILE_DIR:vita3k>"
+	COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/ios/assets/audio" "$<TARGET_FILE_DIR:vita3k>"
 	# The menus in the player's language: es.lproj, fr.lproj, ... at the root of the bundle
 	COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/ios/localization" "$<TARGET_FILE_DIR:vita3k>"
 	COMMENT "Copying Vita3K resources into the iOS app bundle")
