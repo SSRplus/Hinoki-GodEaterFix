@@ -918,6 +918,11 @@ struct ControlVisibilityView: View {
             }
         }
         .navigationTitle("Visible controls")
+        .onAppear {
+            // Normalise an early build's array or any externally changed list into the synced string
+            let current = TouchVisibility.hiddenGroups().sorted().joined(separator: ",")
+            if current != hiddenRaw { hiddenRaw = current }
+        }
     }
 
     private var hidden: Set<String> { TouchVisibility.parse(hiddenRaw) }
