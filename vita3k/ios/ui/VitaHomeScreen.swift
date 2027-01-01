@@ -61,20 +61,24 @@ struct VitaSpace {
 
 // MARK: - Page curl ("peel")
 
-/// The fold of a page whose top-right corner is dragged to `point`: the part of the page that stays and the
-/// flap that is folded over (reflected across the fold line)
+/// Geometry of a page peeled from its top-right corner: the fold is the perpendicular bisector of the
+/// corner and the point it has been pulled to. The part of the page on the corner's side is folded over
+/// (reflected across the fold), the rest stays.
 enum PeelGeometry {
-    static func split(size: CGSize, point: CGPoint) -> (keep: [CGPoint], flap: [CGPoint]) {
-        let corner = CGPoint(x: size.width, y: 0)
-        let rect = [CGPoint(x: 0, y: 0), corner, CGPoint(x: size.width, y: size.height), CGPoint(x: 0, y: size.height)]
+    static func split(rect: CGRect, point: CGPoint) -> (keep: [CGPoint], cut: [CGPoint], flap: [CGPoint]) {
+        let corner = CGPoint(x: rect.maxX, y: rect.minY)
+        let rectPoints = [
+            CGPoint(x: rect.minX, y: rect.minY), corner,
+            CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY),
+        ]
         let nx = corner.x - point.x, ny = corner.y - point.y
         let len2 = nx * nx + ny * ny
-        guard len2 > 0.5 else { return (rect, []) }
+        guard len2 > 0.5 else { return (rectPoints, [], []) }
         let mx = (corner.x + point.x) / 2, my = (corner.y + point.y) / 2
         func side(_ q: CGPoint) -> CGFloat { (q.x - mx) * nx + (q.y - my) * ny }
         var keep: [CGPoint] = [], cut: [CGPoint] = []
         for i in 0..<4 {
-            let a = rect[i], b = rect[(i + 1) % 4]
+            let a = rectPoints[i], b = rectPoints[(i + 1) % 4]
             let sa = side(a), sb = side(b)
             if sa <= 0 { keep.append(a) } else { cut.append(a) }
             if (sa <= 0) != (sb <= 0) {
@@ -88,12 +92,70 @@ enum PeelGeometry {
             let d = 2 * side(q) / len2
             return CGPoint(x: q.x - d * nx, y: q.y - d * ny)
         }
-        return (keep, flap)
+        return (keep, cut, flap)
+    }
+
+    /// Where the corner rests for a dog-ear whose fold cuts `fold.width` off the top edge and
+    /// `fold.height` off the right edge: the top-right corner reflected across that fold line.
+    static func restPoint(in rect: CGRect, fold: CGSize) -> CGPoint {
+        let corner = CGPoint(x: rect.maxX, y: rect.minY)
+        let a = min(max(fold.width, 8), rect.width * 0.45)
+        let b = min(max(fold.height, 8), rect.height * 0.45)
+        let top = CGPoint(x: rect.maxX - a, y: rect.minY)
+        let side = CGPoint(x: rect.maxX, y: rect.minY + b)
+        let dx = side.x - top.x, dy = side.y - top.y
+        let len2 = dx * dx + dy * dy
+        guard len2 > 0.5 else { return CGPoint(x: corner.x - a, y: corner.y + b) }
+        let t = ((corner.x - top.x) * dx + (corner.y - top.y) * dy) / len2
+        let projected = CGPoint(x: top.x + t * dx, y: top.y + t * dy)
+        return CGPoint(x: 2 * projected.x - corner.x, y: 2 * projected.y - corner.y)
+    }
+
+    /// A triangle with softly rounded corners, as a folded paper flap has
+    static func roundedTriangle(_ points: [CGPoint], radius: CGFloat) -> Path {
+        roundedPolygon(points, radius: radius)
+    }
+
+    /// A polygon with softly rounded corners (3 or 4 corners: a dog-ear at rest or while it is peeled)
+    static func roundedPolygon(_ points: [CGPoint], radius: CGFloat) -> Path {
+        var path = Path()
+        guard points.count >= 3 else {
+            if let first = points.first {
+                path.move(to: first)
+                points.dropFirst().forEach { path.addLine(to: $0) }
+                path.closeSubpath()
+            }
+            return path
+        }
+        let count = points.count
+        func edge(_ i: Int) -> CGFloat {
+            let a = points[i], b = points[(i + 1) % count]
+            return hypot(a.x - b.x, a.y - b.y)
+        }
+        guard points.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else { return path }
+        let shortest = (0..<count).map(edge).min() ?? 0
+        let r = max(min(radius, shortest * 0.42), 0)
+        guard r > 0.2 else {
+            path.move(to: points[0])
+            points.dropFirst().forEach { path.addLine(to: $0) }
+            path.closeSubpath()
+            return path
+        }
+        path.move(to: CGPoint(x: (points[count - 1].x + points[0].x) / 2,
+                              y: (points[count - 1].y + points[0].y) / 2))
+        for i in 0..<count {
+            path.addArc(tangent1End: points[i],
+                        tangent2End: points[(i + 1) % count],
+                        radius: r)
+        }
+        path.closeSubpath()
+        return path
     }
 }
 
 /// The page that stays, as an animatable shape (so the peel can be animated)
 struct PeelPageShape: Shape {
+    var page: CGRect
     var point: CGPoint
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
         get { AnimatablePair(point.x, point.y) }
@@ -101,7 +163,7 @@ struct PeelPageShape: Shape {
     }
 
     func path(in rect: CGRect) -> Path {
-        let keep = PeelGeometry.split(size: rect.size, point: point).keep
+        let keep = PeelGeometry.split(rect: page, point: point).keep
         var path = Path()
         if let first = keep.first {
             path.move(to: first)
@@ -112,8 +174,9 @@ struct PeelPageShape: Shape {
     }
 }
 
-/// The folded-over back of the page
-struct PeelFlapShape: Shape {
+/// The corner of the sheet that has been peeled away: the part the blue page shows through
+struct PeelExposedShape: Shape {
+    var page: CGRect
     var point: CGPoint
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
         get { AnimatablePair(point.x, point.y) }
@@ -121,82 +184,171 @@ struct PeelFlapShape: Shape {
     }
 
     func path(in rect: CGRect) -> Path {
-        let flap = PeelGeometry.split(size: rect.size, point: point).flap
+        let cut = PeelGeometry.split(rect: page, point: point).cut
         var path = Path()
-        if let first = flap.first {
+        if let first = cut.first {
             path.move(to: first)
-            flap.dropFirst().forEach { path.addLine(to: $0) }
+            cut.dropFirst().forEach { path.addLine(to: $0) }
             path.closeSubpath()
         }
         return path
     }
 }
 
-/// A page with a dog-eared top-right corner that is peeled away with a finger, like the Vita's start screen
-/// and LiveArea. Peeling it far enough (or flicking) finishes the curl and calls `onPeeled`.
-struct Peelable<Content: View>: View {
-    /// Size of the dog-ear at rest, in points
-    let fold: CGFloat
+/// The folded-over back of the page: a rounded silver triangle, like a real paper dog-ear
+struct PeelFlapShape: Shape {
+    var page: CGRect
+    var point: CGPoint
+    var radius: CGFloat = 10
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(point.x, point.y) }
+        set { point = CGPoint(x: newValue.first, y: newValue.second) }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let flap = PeelGeometry.split(rect: page, point: point).flap
+        return PeelGeometry.roundedTriangle(flap, radius: radius)
+    }
+}
+
+/// A page with a dog-eared top-right corner that is peeled away with a finger, as on the Vita's start
+/// screen and LiveArea. `underlay` is the page behind it (the glossy blue back of the start screen);
+/// `page` is the inset sheet of paper, so the border around it stays put while the sheet peels.
+struct Peelable<Content: View, Underlay: View>: View {
+    /// The paper rectangle in the view's coordinates; nil fills the view
+    let page: CGRect?
+    let cornerRadius: CGFloat
+    /// Rest size of the dog-ear along the top and right edges, in points
+    let fold: CGSize
+    /// Draw the subtle page frame around the sheet
+    let outline: Bool
     let onPeeled: () -> Void
-    @ViewBuilder let content: () -> Content
+    let underlay: () -> Underlay
+    let content: () -> Content
 
     @State private var point: CGPoint?
+    @State private var dragStart: CGPoint?
     @State private var dragging = false
     @State private var finishing = false
+
+    init(page: CGRect? = nil, cornerRadius: CGFloat = 0, fold: CGSize, outline: Bool = false,
+         onPeeled: @escaping () -> Void, @ViewBuilder underlay: @escaping () -> Underlay,
+         @ViewBuilder content: @escaping () -> Content) {
+        self.page = page
+        self.cornerRadius = cornerRadius
+        self.fold = fold
+        self.outline = outline
+        self.onPeeled = onPeeled
+        self.underlay = underlay
+        self.content = content
+    }
 
     var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
-            let rest = CGPoint(x: size.width - fold, y: fold)
+            let full = CGRect(origin: .zero, size: size)
+            let sheet: CGRect = {
+                guard let page else { return full }
+                let clipped = page.intersection(full)
+                return clipped.isNull || clipped.isEmpty ? full : clipped
+            }()
+            let radius = min(max(cornerRadius, 0), min(sheet.width, sheet.height) / 2)
+            let rest = PeelGeometry.restPoint(in: sheet, fold: fold)
             let current = point ?? rest
+            let localSheet = CGRect(origin: .zero, size: sheet.size)
+            let localPoint = CGPoint(x: current.x - sheet.minX, y: current.y - sheet.minY)
+            let hit = max(max(fold.width, fold.height) + 18, 60)
+            let flapRadius = min(sheet.width, sheet.height) * 0.024
             ZStack(alignment: .topLeading) {
-                content()
-                    .frame(width: size.width, height: size.height)
-                    .clipShape(PeelPageShape(point: current))
-                    // Shadow the page casts under the flap
-                    .shadow(color: .black.opacity(0.35), radius: 10, x: -4, y: 6)
-                PeelFlapShape(point: current)
-                    .fill(LinearGradient(colors: [Color(white: 0.97), Color(white: 0.78), Color(white: 0.9)],
-                                         startPoint: .topTrailing, endPoint: .bottomLeading))
-                    .shadow(color: .black.opacity(0.45), radius: 8, x: -3, y: 5)
+                underlay()
+                    .frame(width: sheet.width, height: sheet.height)
+                    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                    // Only where the page has lifted: the rest of the wallpaper stays behind the sheet
+                    .mask(PeelExposedShape(page: localSheet, point: localPoint))
+                    .offset(x: sheet.minX, y: sheet.minY)
                     .allowsHitTesting(false)
-                // Where a finger can grab the corner
+
+                content()
+                    .frame(width: size.width, height: size.height, alignment: .topLeading)
+                    .clipShape(PeelPageShape(page: sheet, point: current))
+                    .mask(alignment: .topLeading) {
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .frame(width: sheet.width, height: sheet.height)
+                            .offset(x: sheet.minX, y: sheet.minY)
+                    }
+                    .shadow(color: .black.opacity(point == nil ? 0 : 0.38), radius: 11, x: 4, y: 5)
+
+                if outline {
+                    ZStack(alignment: .topLeading) {
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.26), lineWidth: max(min(size.height * 0.0022, 1.2), 0.8))
+                            .frame(width: sheet.width, height: sheet.height)
+                            .offset(x: sheet.minX, y: sheet.minY)
+                    }
+                    .frame(width: size.width, height: size.height, alignment: .topLeading)
+                    // The frame belongs to the paper: it disappears with the dog-ear as it peels
+                    .clipShape(PeelPageShape(page: sheet, point: current))
+                    .allowsHitTesting(false)
+                }
+
+                PeelFlapShape(page: sheet, point: current, radius: flapRadius)
+                    .fill(LinearGradient(stops: [
+                        .init(color: Color(white: 0.99), location: 0.0),
+                        .init(color: Color(white: 0.88), location: 0.30),
+                        .init(color: Color(white: 0.64), location: 0.68),
+                        .init(color: Color(white: 0.40), location: 1.0),
+                    ], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .overlay(
+                        PeelFlapShape(page: sheet, point: current, radius: flapRadius)
+                            .stroke(Color.white.opacity(0.55), lineWidth: max(sheet.height * 0.004, 1))
+                    )
+                    .frame(width: size.width, height: size.height, alignment: .topLeading)
+                    .compositingGroup()
+                    .shadow(color: .black.opacity(0.42), radius: 10, x: -3, y: 5)
+                    .allowsHitTesting(false)
+
+                // The touch target is only the dog-eared corner: every other touch passes through
                 Color.clear
                     .contentShape(Rectangle())
-                    .frame(width: max(fold * 2.6, 90), height: max(fold * 2.6, 90))
-                    // The gesture belongs to the corner area only (position() comes after it): a gesture added
-                    // after position() would cover the whole page and take every touch
+                    .frame(width: hit, height: hit)
                     .gesture(
                         DragGesture(minimumDistance: 0, coordinateSpace: .named("peel"))
                             .onChanged { value in
                                 guard !finishing else { return }
                                 dragging = true
-                                point = CGPoint(x: min(value.location.x, size.width - 4), y: max(value.location.y, 4))
+                                let origin = dragStart ?? point ?? rest
+                                if dragStart == nil { dragStart = origin }
+                                point = CGPoint(x: min(max(origin.x + value.translation.width, sheet.minX), sheet.maxX),
+                                                y: min(max(origin.y + value.translation.height, sheet.minY), sheet.maxY))
                             }
                             .onEnded { value in
                                 guard !finishing else { return }
                                 dragging = false
-                                let travel = hypot(size.width - value.predictedEndLocation.x, value.predictedEndLocation.y)
+                                dragStart = nil
+                                let predicted = value.predictedEndLocation
+                                let travel = hypot(predicted.x - sheet.maxX, predicted.y - sheet.minY)
                                 let moved = hypot(value.translation.width, value.translation.height)
-                                // A tap on the corner finishes the peel too (no need to find the exact drag)
-                                if travel > size.width * 0.38 || moved < 8 {
+                                if travel > sheet.width * 0.26 || moved < 8 {
                                     finishing = true
                                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    withAnimation(.easeIn(duration: 0.38)) {
-                                        point = CGPoint(x: -size.width * 1.2, y: size.height * 2.2)
-                                    }
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                                    let finish = CGPoint(x: sheet.minX - sheet.width * 1.15,
+                                                         y: sheet.maxY + sheet.height * 1.15)
+                                    withAnimation(.easeIn(duration: 0.44)) { point = finish }
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
                                         onPeeled()
-                                        point = nil
+                                        var transaction = Transaction()
+                                        transaction.disablesAnimations = true
+                                        withTransaction(transaction) { point = nil }
                                         finishing = false
                                     }
                                 } else {
-                                    withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) { point = nil }
+                                    withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { point = nil }
                                 }
                             }
                     )
-                    .position(x: size.width - max(fold * 1.3, 45), y: max(fold * 1.3, 45))
+                    .position(x: sheet.maxX - hit / 2, y: sheet.minY + hit / 2)
             }
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
             .coordinateSpace(name: "peel")
         }
         // Control Center, a call or the app switcher can take the touch mid-fold: SwiftUI then never
@@ -204,8 +356,17 @@ struct Peelable<Content: View>: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             guard dragging, !finishing else { return }
             dragging = false
+            dragStart = nil
             point = nil
         }
+    }
+}
+
+extension Peelable where Underlay == EmptyView {
+    init(page: CGRect? = nil, cornerRadius: CGFloat = 0, fold: CGSize, outline: Bool = false,
+         onPeeled: @escaping () -> Void, @ViewBuilder content: @escaping () -> Content) {
+        self.init(page: page, cornerRadius: cornerRadius, fold: fold, outline: outline, onPeeled: onPeeled,
+                  underlay: { EmptyView() }, content: content)
     }
 }
 
@@ -213,13 +374,16 @@ struct Peelable<Content: View>: View {
 
 enum VitaHomeLayout {
     static let perPage = 10
-    /// Bubbles per row, top to bottom
+    /// Bubbles per row, top to bottom: the Vita's staggered 3-4-3 wave
     static let rows = [3, 4, 3]
-    /// Row centres and the distance between bubbles in each row, measured from a real Vita (960x544 pixels)
-    static let rowY: [CGFloat] = [138, 290, 440]
-    static let pitches: [CGFloat] = [229, 223, 229]
-    static let centerX: CGFloat = 482
-    static let bubble: CGFloat = 148
+    /// Row centres and horizontal pitch measured from the Vita home screen (960x544 pixels)
+    static let rowY: [CGFloat] = [126, 278, 424]
+    static let pitches: [CGFloat] = [222, 222, 222]
+    static let centerX: CGFloat = 480
+    static let bubble: CGFloat = 132
+    /// Gap between a bubble and its label, and the label's height
+    static let labelGap: CGFloat = 4
+    static let labelHeight: CGFloat = 24
 
     /// Centre of slot `index` (0 ... 9) on a page, in Vita pixels
     static func slot(_ index: Int) -> CGPoint {
@@ -291,6 +455,8 @@ struct VitaHomeView: View {
     @AppStorage("v3k.favorites") private var favoritesRaw = ""
     @State private var locked = true
     @State private var page = 0
+    /// Vertical swipe progress on the home pages, so the bubbles lean and wobble with the gesture
+    @State private var pageMotion: CGFloat = 0
     @State private var openApp: GameApp?
     @State private var searching = false
     @State private var editingSwitch: GameApp?
@@ -300,11 +466,12 @@ struct VitaHomeView: View {
     private var theme: VitaTheme { VitaTheme.current() }
 
     private var items: [VitaHomeItem] {
-        // The Vita puts the system applications on the first page and new games after them
+        // The Vita puts its system applications on the first page and new games after them. System
+        // applications are home bubbles (there are no capsule buttons in the information bar).
+        let system: [VitaHomeItem] = [.contentManager, .recompStore, .search, .trophies,
+                                      .settings, .themes, .music, .classicLibrary]
         let games = apps.sorted { ($0.lastPlayed, $1.title) > ($1.lastPlayed, $0.title) }.map { VitaHomeItem.game($0) }
-        // Content Manager, Trophies and the Recomp store stay bubbles (always on the first page), as the
-        // Vita's own applications do; the other system applications are buttons in the information bar
-        return [.contentManager, .trophies, .recompStore] + games
+        return system + games
     }
 
     private var recentApps: [GameApp] {
@@ -380,12 +547,11 @@ struct VitaHomeView: View {
                 }
 
                 if locked && showStartScreen {
-                    Peelable(fold: space.len(44), onPeeled: {
+                    VitaLockScreen(space: space) {
                         VitaSFX.shared.play(.returnHome)
                         locked = false
-                    }) {
-                        VitaStartScreen(space: space, theme: theme)
                     }
+                    .transition(.opacity)
                     .zIndex(5)
                 }
             }
@@ -410,16 +576,10 @@ struct VitaHomeView: View {
             .overlay(alignment: .top) {
                 // The start screen draws its own bar
                 if !(locked && showStartScreen) {
-                VitaInfoBar(space: space, theme: theme, notices: notices.count,
-                            openNotices: openApp == nil && panel == nil ? { openPanel(.notifications) } : nil, recent: recentApps,
-                            buttons: locked || searching ? [] : [
-                                VitaBarButton(symbol: "magnifyingglass", title: "Search") { tap(.search) },
-                                VitaBarButton(symbol: "gearshape.fill", title: "Settings") { tap(.settings) },
-                                VitaBarButton(symbol: "paintpalette.fill", title: "Themes") { tap(.themes) },
-                                VitaBarButton(symbol: "music.note", title: "Music") { tap(.music) },
-                                VitaBarButton(symbol: "square.grid.2x2.fill", title: "Library") { tap(.classicLibrary) },
-                            ])
-                    .transition(.opacity)
+                    VitaInfoBar(space: space, theme: theme, notices: notices.count,
+                                openNotices: openApp == nil && panel == nil ? { openPanel(.notifications) } : nil,
+                                recent: recentApps)
+                        .transition(.opacity)
                 }
             }
             .clipped()
@@ -450,9 +610,9 @@ struct VitaHomeView: View {
         // cut off).
         // Centred on a taller screen (an iPad): the page sat at the top with the empty space below
         let pageSpace = space.dropped(0)
-        VitaVerticalPager(page: $page, count: pages.count, height: space.size.height) {
+        VitaVerticalPager(page: $page, count: pages.count, height: space.size.height, motion: $pageMotion) {
             ForEach(Array(pages.enumerated()), id: \.offset) { _, items in
-                VitaHomePage(items: items, space: pageSpace, tap: tap, menu: menu)
+                VitaHomePage(items: items, space: pageSpace, pull: pageMotion, tap: tap, menu: menu)
                     .frame(width: space.size.width, height: space.size.height)
             }
         }
@@ -1423,11 +1583,36 @@ struct VitaStyledBackground: View {
     }
 }
 
-/// The default PS Vita home background: blue wave ribbons and light in the style of the console's
+/// The default PS Vita home background: the cobalt-blue wave and horizon artwork of the Vita's
 /// default theme, drawn as still artwork. No floating dots, particles or random shapes; it stays
 /// still like the console's own background and lets the glossy app bubbles be the moving elements.
 struct VitaDefaultBackground: View {
     var animated = true
+
+    private static func rgb(_ hex: UInt32) -> Color {
+        Color(red: Double((hex >> 16) & 0xFF) / 255,
+              green: Double((hex >> 8) & 0xFF) / 255,
+              blue: Double(hex & 0xFF) / 255)
+    }
+
+    /// Colours sampled top to bottom from the Vita's default home wallpaper (in 544-high Vita pixels)
+    private static let skyStops: [Gradient.Stop] = [
+        .init(color: rgb(0x0D1878), location: 0.0),
+        .init(color: rgb(0x0F197D), location: 33.0 / 544.0),
+        .init(color: rgb(0x1A2D99), location: 110.0 / 544.0),
+        .init(color: rgb(0x253CAC), location: 160.0 / 544.0),
+        .init(color: rgb(0x2D4BCA), location: 210.0 / 544.0),
+        .init(color: rgb(0x2E52DE), location: 260.0 / 544.0),
+        .init(color: rgb(0x3266F2), location: 310.0 / 544.0),
+        .init(color: rgb(0x4A84F7), location: 360.0 / 544.0),
+        .init(color: rgb(0x7FB3F9), location: 400.0 / 544.0),
+        .init(color: rgb(0xC3F0FD), location: 435.0 / 544.0),
+        .init(color: rgb(0xE2FEFF), location: 455.0 / 544.0),
+        .init(color: rgb(0xC2EEFD), location: 470.0 / 544.0),
+        .init(color: rgb(0x90CCFA), location: 490.0 / 544.0),
+        .init(color: rgb(0x68B0F7), location: 520.0 / 544.0),
+        .init(color: rgb(0x55A0EF), location: 1.0),
+    ]
 
     var body: some View {
         Canvas(opaque: true) { context, size in
@@ -1439,102 +1624,84 @@ struct VitaDefaultBackground: View {
     private func draw(_ context: inout GraphicsContext, size: CGSize) {
         let w = max(size.width, 1), h = max(size.height, 1)
         let rect = CGRect(origin: .zero, size: size)
-        // Deep Vita blue with a luminous sky-blue upper left and a darker ocean floor
         context.fill(Path(rect), with: .linearGradient(
-            Gradient(stops: [
-                .init(color: Color(red: 0.10, green: 0.38, blue: 0.78), location: 0.0),
-                .init(color: Color(red: 0.045, green: 0.24, blue: 0.62), location: 0.44),
-                .init(color: Color(red: 0.02, green: 0.12, blue: 0.40), location: 0.78),
-                .init(color: Color(red: 0.008, green: 0.045, blue: 0.18), location: 1.0),
-            ]), startPoint: CGPoint(x: w * 0.12, y: 0), endPoint: CGPoint(x: w * 0.82, y: h)))
+            Gradient(stops: Self.skyStops),
+            startPoint: CGPoint(x: w * 0.5, y: 0),
+            endPoint: CGPoint(x: w * 0.5, y: h)))
 
-        // Soft studio light from the upper right and left, like the glow behind the wave
-        context.fill(Path(ellipseIn: CGRect(x: w * 0.48, y: -h * 0.72, width: w * 1.05, height: h * 1.55)),
-                     with: .radialGradient(Gradient(colors: [Color(red: 0.55, green: 0.86, blue: 1.0).opacity(0.34), .clear]),
-                                           center: CGPoint(x: w * 0.96, y: h * 0.02), startRadius: 0, endRadius: w * 0.72))
-        context.fill(Path(ellipseIn: CGRect(x: -w * 0.35, y: -h * 0.9, width: w * 0.95, height: h * 1.8)),
-                     with: .radialGradient(Gradient(colors: [Color(red: 0.30, green: 0.68, blue: 1.0).opacity(0.24), .clear]),
-                                           center: CGPoint(x: 0, y: h * 0.2), startRadius: 0, endRadius: w * 0.58))
+        // A soft studio light / horizon glow in the centre-left, where the wallpaper turns white-cyan
+        let glowRX = w * 0.62, glowRY = h * 0.21
+        var glow = context
+        glow.translateBy(x: w * 0.50, y: h * 0.842)
+        glow.scaleBy(x: 1, y: glowRY / glowRX)
+        glow.fill(Path(ellipseIn: CGRect(x: -glowRX, y: -glowRX, width: glowRX * 2, height: glowRX * 2)),
+                  with: .radialGradient(
+                    Gradient(stops: [
+                        .init(color: Color(red: 0.93, green: 1.0, blue: 1.0).opacity(0.62), location: 0.0),
+                        .init(color: Color(red: 0.74, green: 0.94, blue: 1.0).opacity(0.34), location: 0.42),
+                        .init(color: Color(red: 0.58, green: 0.86, blue: 1.0).opacity(0.10), location: 0.76),
+                        .init(color: .clear, location: 1.0),
+                    ]),
+                    center: .zero, startRadius: 0, endRadius: glowRX))
 
-        // Wide translucent flowing wave bands, the signature of the Vita's default wallpaper
-        let bands: [(base: CGFloat, amp: CGFloat, phase: CGFloat, thick: CGFloat, top: Color, bottom: Color, opacity: Double)] = [
-            (0.27, 0.105, 0.2, 0.16, Color(red: 0.40, green: 0.80, blue: 1.0), Color(red: 0.10, green: 0.42, blue: 0.86), 0.20),
-            (0.43, 0.145, 1.35, 0.22, Color(red: 0.28, green: 0.72, blue: 1.0), Color(red: 0.04, green: 0.22, blue: 0.62), 0.26),
-            (0.61, 0.155, 2.35, 0.24, Color(red: 0.46, green: 0.84, blue: 1.0), Color(red: 0.02, green: 0.16, blue: 0.50), 0.22),
-            (0.80, 0.120, 3.30, 0.20, Color(red: 0.15, green: 0.54, blue: 0.96), Color(red: 0.01, green: 0.08, blue: 0.30), 0.25),
-            (0.98, 0.090, 4.15, 0.18, Color(red: 0.30, green: 0.68, blue: 1.0), Color(red: 0.005, green: 0.035, blue: 0.16), 0.24),
+        // Broad, faint wave ribbons sweeping across the horizon, like the default Vita artwork
+        let ribbons: [(base: CGFloat, amp: CGFloat, phase: CGFloat, thickness: CGFloat, alpha: Double)] = [
+            (0.60, 0.040, 0.4, 0.130, 0.10),
+            (0.70, 0.055, 1.7, 0.150, 0.13),
+            (0.79, 0.045, 2.9, 0.115, 0.16),
+            (0.88, 0.030, 4.1, 0.100, 0.11),
         ]
-        for (index, band) in bands.enumerated() {
-            let ribbon = waveRibbon(size: size, base: band.base, amp: band.amp, phase: band.phase, thickness: band.thick * h)
-            var local = context
-            local.opacity = band.opacity
-            local.fill(ribbon, with: .linearGradient(Gradient(colors: [band.top, band.bottom]),
-                                                     startPoint: CGPoint(x: 0, y: (band.base - band.amp) * h),
-                                                     endPoint: CGPoint(x: w, y: (band.base + band.amp + band.thick) * h)))
-            // Glassy crest along the upper edge of each band
-            let crest = waveLine(size: size, base: band.base, amp: band.amp, phase: band.phase, yOffset: 0)
-            context.stroke(crest, with: .linearGradient(
-                Gradient(colors: [Color.white.opacity(0.0), Color(red: 0.72, green: 0.93, blue: 1.0).opacity(index == 1 ? 0.50 : 0.30), Color.white.opacity(0.04)]),
-                startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: w, y: 0)),
-                style: StrokeStyle(lineWidth: max(h * (index == 1 ? 0.017 : 0.010), 1.2), lineCap: .round))
-            // Lower bounce reflection, subtle and broken up by the next wave
-            let under = waveLine(size: size, base: band.base, amp: band.amp, phase: band.phase, yOffset: band.thick * h)
-            context.stroke(under, with: .color(Color(red: 0.02, green: 0.12, blue: 0.40).opacity(0.20)),
-                           style: StrokeStyle(lineWidth: max(h * 0.012, 1), lineCap: .round))
+        for ribbon in ribbons {
+            let band = waveRibbon(w: w, h: h, base: ribbon.base, amp: ribbon.amp,
+                                  phase: ribbon.phase, thickness: ribbon.thickness * h)
+            var layer = context
+            layer.opacity = ribbon.alpha
+            layer.fill(band, with: .linearGradient(
+                Gradient(colors: [Color(red: 0.80, green: 0.95, blue: 1.0), Color(red: 0.96, green: 1.0, blue: 1.0), Color(red: 0.62, green: 0.86, blue: 1.0)]),
+                startPoint: CGPoint(x: 0, y: (ribbon.base - ribbon.amp) * h),
+                endPoint: CGPoint(x: w, y: (ribbon.base + ribbon.amp + ribbon.thickness) * h)))
+            // Narrow light catch along the top edge of each wave
+            let crest = waveLine(w: w, h: h, base: ribbon.base, amp: ribbon.amp, phase: ribbon.phase, yOffset: 0)
+            layer.stroke(crest, with: .color(Color.white.opacity(0.35)),
+                         style: StrokeStyle(lineWidth: max(h * 0.006, 1), lineCap: .round))
         }
-
-        // A final broad wave of light across the lower third, fading into the corners
-        let glow = waveLine(size: size, base: 0.69, amp: 0.12, phase: 2.8, yOffset: h * 0.04)
-        context.stroke(glow, with: .linearGradient(
-            Gradient(colors: [.clear, Color(red: 0.62, green: 0.90, blue: 1.0).opacity(0.22), .clear]),
-            startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: w, y: 0)),
-            style: StrokeStyle(lineWidth: h * 0.075, lineCap: .round))
-
-        // Gentle vignette so bubble labels read cleanly and the artwork stays behind the UI
-        context.fill(Path(rect), with: .radialGradient(
-            Gradient(stops: [.init(color: .clear, location: 0.52), .init(color: Color.black.opacity(0.28), location: 1.0)]),
-            center: CGPoint(x: w * 0.5, y: h * 0.46), startRadius: 0, endRadius: max(w, h) * 0.72))
     }
 
-    private func wavePoints(size: CGSize, base: CGFloat, amp: CGFloat, phase: CGFloat, yOffset: CGFloat = 0) -> (CGPoint, CGPoint, CGPoint, CGPoint, CGPoint, CGPoint, CGPoint, CGPoint, CGPoint, CGPoint) {
-        let w = size.width, h = size.height
+    private func waveControls(w: CGFloat, h: CGFloat, base: CGFloat, amp: CGFloat, phase: CGFloat,
+                              yOffset: CGFloat = 0) -> (CGPoint, CGPoint, CGPoint, CGPoint, CGPoint, CGPoint, CGPoint, CGPoint) {
         let y = base * h + yOffset
         let a = amp * h
-        let p0 = CGPoint(x: -w * 0.10, y: y + sin(phase) * a * 0.55)
-        let p1 = CGPoint(x: w * 0.38, y: y - sin(phase + 0.70) * a * 0.70)
-        let p2 = CGPoint(x: w * 0.72, y: y + cos(phase) * a * 0.35)
-        let p3 = CGPoint(x: w * 1.12, y: y - sin(phase + 0.50) * a * 0.45)
-        let c01 = CGPoint(x: w * 0.10, y: y - a * 1.55)
-        let c02 = CGPoint(x: w * 0.25, y: y + a * 1.45)
-        let c12a = CGPoint(x: w * 0.52, y: y - a * 1.60)
-        let c12b = CGPoint(x: w * 0.64, y: y + a * 1.45)
-        let c23a = CGPoint(x: w * 0.86, y: y - a * 1.35)
-        let c23b = CGPoint(x: w * 1.00, y: y + a * 1.05)
-        return (p0, p1, p2, p3, c01, c02, c12a, c12b, c23a, c23b)
+        let p0 = CGPoint(x: -w * 0.08, y: y + sin(phase) * a * 0.5)
+        let c0 = CGPoint(x: w * 0.24, y: y - a * 1.5)
+        let c1 = CGPoint(x: w * 0.40, y: y + a * 1.3)
+        let p1 = CGPoint(x: w * 0.62, y: y - sin(phase + 0.9) * a * 0.55)
+        let c2 = CGPoint(x: w * 0.80, y: y - a * 1.4)
+        let c3 = CGPoint(x: w * 0.94, y: y + a * 1.1)
+        let p2 = CGPoint(x: w * 1.08, y: y - sin(phase + 1.6) * a * 0.35)
+        return (p0, c0, c1, p1, c2, c3, p2, .zero)
     }
 
-    private func waveLine(size: CGSize, base: CGFloat, amp: CGFloat, phase: CGFloat, yOffset: CGFloat = 0) -> Path {
-        let pts = wavePoints(size: size, base: base, amp: amp, phase: phase, yOffset: yOffset)
+    private func waveLine(w: CGFloat, h: CGFloat, base: CGFloat, amp: CGFloat, phase: CGFloat,
+                          yOffset: CGFloat = 0) -> Path {
+        let c = waveControls(w: w, h: h, base: base, amp: amp, phase: phase, yOffset: yOffset)
         var path = Path()
-        path.move(to: pts.0)
-        path.addCurve(to: pts.1, control1: pts.4, control2: pts.5)
-        path.addCurve(to: pts.2, control1: pts.6, control2: pts.7)
-        path.addCurve(to: pts.3, control1: pts.8, control2: pts.9)
+        path.move(to: c.0)
+        path.addCurve(to: c.3, control1: c.1, control2: c.2)
+        path.addCurve(to: c.6, control1: c.4, control2: c.5)
         return path
     }
 
-    private func waveRibbon(size: CGSize, base: CGFloat, amp: CGFloat, phase: CGFloat, thickness: CGFloat) -> Path {
-        let pts = wavePoints(size: size, base: base, amp: amp, phase: phase)
-        let lower = wavePoints(size: size, base: base, amp: amp, phase: phase, yOffset: thickness)
+    private func waveRibbon(w: CGFloat, h: CGFloat, base: CGFloat, amp: CGFloat, phase: CGFloat,
+                            thickness: CGFloat) -> Path {
+        let top = waveControls(w: w, h: h, base: base, amp: amp, phase: phase)
+        let bottom = waveControls(w: w, h: h, base: base, amp: amp, phase: phase, yOffset: thickness)
         var path = Path()
-        path.move(to: pts.0)
-        path.addCurve(to: pts.1, control1: pts.4, control2: pts.5)
-        path.addCurve(to: pts.2, control1: pts.6, control2: pts.7)
-        path.addCurve(to: pts.3, control1: pts.8, control2: pts.9)
-        path.addLine(to: lower.3)
-        path.addCurve(to: lower.2, control1: lower.9, control2: lower.8)
-        path.addCurve(to: lower.1, control1: lower.7, control2: lower.6)
-        path.addCurve(to: lower.0, control1: lower.5, control2: lower.4)
+        path.move(to: top.0)
+        path.addCurve(to: top.3, control1: top.1, control2: top.2)
+        path.addCurve(to: top.6, control1: top.4, control2: top.5)
+        path.addLine(to: bottom.6)
+        path.addCurve(to: bottom.3, control1: bottom.5, control2: bottom.4)
+        path.addCurve(to: bottom.0, control1: bottom.2, control2: bottom.1)
         path.closeSubpath()
         return path
     }
@@ -1545,6 +1712,7 @@ struct VitaDefaultBackground: View {
 private struct VitaHomePage<MenuContent: View>: View {
     let items: [VitaHomeItem]
     let space: VitaSpace
+    let pull: CGFloat
     let tap: (VitaHomeItem) -> Void
     @ViewBuilder let menu: (VitaHomeItem) -> MenuContent
 
@@ -1559,30 +1727,35 @@ private struct VitaHomePage<MenuContent: View>: View {
                 }
                 .buttonStyle(VitaBubbleButtonStyle())
                 .modifier(VitaItemMenu(item: item, menu: menu))
-                .modifier(VitaFloat(amount: space.len(3), seed: index))
+                .modifier(VitaFloat(amount: space.len(3), seed: index, pull: pull))
                 .position(x: space.x(slot.x), y: space.y(slot.y))
             }
         }
     }
 }
 
-/// Bubbles float and wobble gently, each at its own pace. A repeated SwiftUI animation keeps the
-/// timeline off the main redraw path (per-frame redraws made taps unreliable).
+/// Bubbles float and wobble gently, each at its own pace, and lean/tilt in 3D with a vertical page
+/// swipe (`pull`, -1...1). A repeated SwiftUI animation keeps the timeline off the main redraw path
+/// (per-frame redraws made taps unreliable).
 private struct VitaFloat: ViewModifier {
     let amount: CGFloat
     let seed: Int
+    var pull: CGFloat = 0
     @State private var floating = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         let phase = Double(seed)
+        let tilt = reduceMotion ? 0 : max(-1.3, min(1.3, pull))
+        let sway = reduceMotion ? 0 : max(-1, min(1, pull))
         content
-            .offset(x: reduceMotion ? 0 : (floating ? amount * 0.55 : -amount * 0.55),
-                    y: reduceMotion ? 0 : (floating ? amount : -amount))
-            .rotationEffect(.degrees(reduceMotion ? 0 : (floating ? 1.8 : -1.8)), anchor: .center)
-            .rotation3DEffect(.degrees(reduceMotion ? 0 : (floating ? 5.5 : -5.5)),
+            .offset(x: reduceMotion ? 0 : (floating ? amount * 0.55 : -amount * 0.55) + sway * amount * 1.15,
+                    y: reduceMotion ? 0 : (floating ? amount : -amount) + abs(sway) * amount * 1.4)
+            .rotationEffect(.degrees(reduceMotion ? 0 : (floating ? 2.0 : -2.0) + sway * 2.6), anchor: .center)
+            .rotation3DEffect(.degrees(reduceMotion ? 0 : (floating ? 6.5 : -6.5) + Double(sway) * -4.0),
                               axis: (x: CGFloat(sin(phase * 1.7)), y: CGFloat(cos(phase * 1.3)), z: 0))
-            .scaleEffect(reduceMotion ? 1 : (floating ? 1.012 : 0.988))
+            .rotation3DEffect(.degrees(Double(tilt) * -15.0), axis: (x: 1, y: 0, z: 0), perspective: 0.35)
+            .scaleEffect(reduceMotion ? 1 : (floating ? 1.015 : 0.985) + abs(sway) * 0.012)
             .onAppear {
                 guard !reduceMotion else { return }
                 floating = false
@@ -1632,48 +1805,48 @@ struct VitaBubbleView: View {
 
     var body: some View {
         let d = space.len(VitaHomeLayout.bubble)
-        // The name overlaps the lower edge of the bubble, as on the Vita
-        VStack(spacing: -space.len(20)) {
-            VitaSphere(d: d) {
-                switch item {
-                case .game(let app):
-                    if let icon = app.icon {
-                        Image(uiImage: icon).resizable().scaledToFill()
-                    } else {
-                        systemIcon("gamecontroller.fill",
-                                   app.isSwitch ? [.red, .indigo] : [Color(white: 0.5), Color(white: 0.25)])
-                    }
-                case .search:
-                    systemIcon("magnifyingglass", [Color(red: 0.98, green: 0.62, blue: 0.16), Color(red: 0.9, green: 0.38, blue: 0.05)])
-                case .contentManager:
-                    systemIcon("arrow.down.circle", [Color(red: 0.25, green: 0.7, blue: 0.95), Color(red: 0.05, green: 0.4, blue: 0.75)])
-                case .trophies:
-                    systemIcon("trophy.fill", [Color(red: 0.3, green: 0.55, blue: 0.95), Color(red: 0.12, green: 0.22, blue: 0.6)])
-                case .recompStore:
-                    systemIcon("shippingbox.fill", [Color(red: 1.0, green: 0.62, blue: 0.25), Color(red: 0.85, green: 0.3, blue: 0.1)])
-                case .settings:
-                    systemIcon("gearshape.fill", [Color(white: 0.62), Color(white: 0.32)])
-                case .themes:
-                    systemIcon("paintpalette.fill", [Color(red: 0.95, green: 0.45, blue: 0.7), Color(red: 0.6, green: 0.2, blue: 0.75)])
-                case .music:
-                    systemIcon("music.note", [Color(red: 0.45, green: 0.85, blue: 0.55), Color(red: 0.1, green: 0.55, blue: 0.4)])
-                case .classicLibrary:
-                    systemIcon("square.grid.2x2.fill", [Color(red: 0.55, green: 0.6, blue: 0.95), Color(red: 0.25, green: 0.3, blue: 0.7)])
+        VitaSphere(d: d) {
+            switch item {
+            case .game(let app):
+                if let icon = app.icon {
+                    Image(uiImage: icon).resizable().scaledToFill()
+                } else {
+                    systemIcon("gamecontroller.fill",
+                               app.isSwitch ? [.red, .indigo] : [Color(white: 0.5), Color(white: 0.25)])
                 }
+            case .search:
+                systemIcon("magnifyingglass", [Color(red: 0.98, green: 0.62, blue: 0.16), Color(red: 0.9, green: 0.38, blue: 0.05)])
+            case .contentManager:
+                systemIcon("arrow.down.circle", [Color(red: 0.25, green: 0.7, blue: 0.95), Color(red: 0.05, green: 0.4, blue: 0.75)])
+            case .trophies:
+                systemIcon("trophy.fill", [Color(red: 0.3, green: 0.55, blue: 0.95), Color(red: 0.12, green: 0.22, blue: 0.6)])
+            case .recompStore:
+                systemIcon("shippingbox.fill", [Color(red: 1.0, green: 0.62, blue: 0.25), Color(red: 0.85, green: 0.3, blue: 0.1)])
+            case .settings:
+                systemIcon("gearshape.fill", [Color(white: 0.62), Color(white: 0.32)])
+            case .themes:
+                systemIcon("paintpalette.fill", [Color(red: 0.95, green: 0.45, blue: 0.7), Color(red: 0.6, green: 0.2, blue: 0.75)])
+            case .music:
+                systemIcon("music.note", [Color(red: 0.45, green: 0.85, blue: 0.55), Color(red: 0.1, green: 0.55, blue: 0.4)])
+            case .classicLibrary:
+                systemIcon("square.grid.2x2.fill", [Color(red: 0.55, green: 0.6, blue: 0.95), Color(red: 0.25, green: 0.3, blue: 0.7)])
             }
-
-            // One line, as on the Vita: long names shrink a little, then end in "…", so they never run
-            // into the bubbles of the next row or the names beside them
+        }
+        .frame(width: d, height: d)
+        .overlay(alignment: .top) {
+            // One or two lines below the sphere, as on the Vita: names wrap (Espace de / bienvenue),
+            // long single words shrink slightly and then truncate
             Text(item.title)
                 .font(VitaFont.font(space.len(19)))
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.85), radius: 2.5, y: 1)
                 .shadow(color: .black.opacity(0.5), radius: 6)
-                .lineLimit(1)
-                .minimumScaleFactor(0.9)
-                .truncationMode(.tail)
+                .lineLimit(2)
+                .minimumScaleFactor(0.78)
                 .multilineTextAlignment(.center)
-                .frame(width: space.len(200), height: space.len(24))
+                .lineSpacing(-2)
+                .frame(width: space.len(190), height: space.len(44), alignment: .bottom)
+                .offset(y: d / 2 + space.len(48))
         }
         .contentShape(Rectangle())
     }
@@ -1861,24 +2034,84 @@ struct VitaPageDots: View {
 
 // MARK: - Information bar
 
-/// A system application in the information bar
-struct VitaBarButton: Identifiable {
-    let symbol: String
-    let title: String
-    let action: () -> Void
-    var id: String { symbol }
+/// The host iPhone's battery, watched through the system battery notifications. Monitoring is
+/// switched on here once (never inside a SwiftUI view body); the published values drive both the
+/// lock screen and home screen battery icons.
+final class VitaBatteryMonitor: ObservableObject {
+    static let shared = VitaBatteryMonitor()
+
+    @Published private(set) var level: CGFloat = 1
+    @Published private(set) var charging = false
+    private var observers: [NSObjectProtocol] = []
+
+    private init() {
+        let device = UIDevice.current
+        device.isBatteryMonitoringEnabled = true
+        refresh()
+        let center = NotificationCenter.default
+        let names: [Notification.Name] = [UIDevice.batteryLevelDidChangeNotification,
+                                          UIDevice.batteryStateDidChangeNotification]
+        observers = names.map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.refresh()
+            }
+        }
+    }
+
+    private func refresh() {
+        let device = UIDevice.current
+        if !device.isBatteryMonitoringEnabled { device.isBatteryMonitoringEnabled = true }
+        let raw = device.batteryLevel
+        let newLevel = raw < 0 ? 1 : max(0, min(1, CGFloat(raw)))
+        let newCharging = device.batteryState == .charging || device.batteryState == .full
+        if abs(newLevel - level) > 0.0005 { level = newLevel }
+        if charging != newCharging { charging = newCharging }
+    }
 }
 
-/// Bar buttons light up and pop slightly when pressed
-private struct VitaBarButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(Capsule().fill(.white.opacity(configuration.isPressed ? 0.3 : 0)))
-            .scaleEffect(configuration.isPressed ? 0.9 : 1)
-            .animation(.spring(response: 0.22, dampingFraction: 0.55), value: configuration.isPressed)
-            .onValueChange(of: configuration.isPressed) { _, pressed in
-                if pressed { UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.7) }
+/// The PS Vita's glossy green battery icon, filled to the host iPhone's real level
+struct VitaBatteryView: View {
+    let space: VitaSpace
+    @ObservedObject private var battery = VitaBatteryMonitor.shared
+
+    var body: some View {
+        let level = max(0.06, min(1, battery.level))
+        let low = !battery.charging && level < 0.15
+        let bodyW = space.len(34)
+        let bodyH = space.len(19)
+        HStack(spacing: space.len(2)) {
+            // The terminal nub is on the left, as on the Vita
+            RoundedRectangle(cornerRadius: space.len(1.5), style: .continuous)
+                .fill(LinearGradient(colors: [Color(red: 0.88, green: 0.93, blue: 0.78),
+                                              Color(red: 0.45, green: 0.64, blue: 0.33)],
+                                     startPoint: .top, endPoint: .bottom))
+                .frame(width: space.len(4), height: bodyH * 0.46)
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: space.len(5), style: .continuous)
+                    .fill(Color(white: 0.14).opacity(0.9))
+                RoundedRectangle(cornerRadius: space.len(4.5), style: .continuous)
+                    .fill(LinearGradient(stops: [
+                        .init(color: low ? Color(red: 1.0, green: 0.62, blue: 0.52) : Color(red: 0.91, green: 0.95, blue: 0.76), location: 0.0),
+                        .init(color: low ? Color(red: 0.95, green: 0.30, blue: 0.24) : Color(red: 0.77, green: 0.88, blue: 0.55), location: 0.45),
+                        .init(color: low ? Color(red: 0.72, green: 0.12, blue: 0.10) : Color(red: 0.42, green: 0.71, blue: 0.22), location: 1.0),
+                    ], startPoint: .top, endPoint: .bottom))
+                    .frame(width: max(bodyW * level, space.len(3.5)), height: bodyH)
+                // Glossy pale sheen across the top half of the battery
+                RoundedRectangle(cornerRadius: space.len(4.5), style: .continuous)
+                    .fill(LinearGradient(colors: [Color.white.opacity(0.62), Color.white.opacity(0.05)],
+                                         startPoint: .top, endPoint: .bottom))
+                    .frame(width: bodyW - space.len(2), height: bodyH * 0.45)
+                    .offset(x: space.len(1), y: -bodyH * 0.26)
             }
+            .frame(width: bodyW, height: bodyH)
+            .clipShape(RoundedRectangle(cornerRadius: space.len(5), style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: space.len(5), style: .continuous)
+                .stroke(Color.black.opacity(0.35), lineWidth: 0.7))
+        }
+        .frame(height: bodyH)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Battery")
+        .accessibilityValue("\(Int((battery.level * 100).rounded()))%")
     }
 }
 
@@ -1890,90 +2123,89 @@ struct VitaInfoBar: View {
     var openNotices: (() -> Void)? = nil
     /// The games played last, shown as small circles after the home icon
     var recent: [GameApp] = []
-    /// System applications, as buttons after the home icon
-    var buttons: [VitaBarButton] = []
-    @ObservedObject private var music = MenuMusic.shared
 
     var body: some View {
+        let barHeight = space.len(32)
+        let centerX = space.x(480)
         ZStack(alignment: .topTrailing) {
-            TimelineView(.everyMinute) { context in
-                HStack(spacing: space.len(12)) {
-                    Image(systemName: "house.fill").font(.system(size: space.len(19), weight: .semibold))
-                    ForEach(buttons) { button in
-                        Button(action: button.action) {
-                            Image(systemName: button.symbol)
-                                .font(.system(size: space.len(20), weight: .semibold))
-                                .frame(width: max(space.len(50), 40), height: max(space.len(44), 34))
-                                .background(Capsule().fill(.white.opacity(0.12)))
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(VitaBarButtonStyle())
-                        .accessibilityLabel(button.title)
-                    }
-                    ForEach(buttons.isEmpty ? recent : Array(recent.prefix(2))) { app in
-                        Group {
-                            if let icon = app.icon {
-                                Image(uiImage: icon).resizable().scaledToFill()
-                            } else {
-                                Color.gray
+            ZStack(alignment: .topLeading) {
+                Rectangle()
+                    .fill(theme.barColor ?? Color.black)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: barHeight)
+                TimelineView(.everyMinute) { context in
+                    ZStack(alignment: .topLeading) {
+                        // HOME in the middle of the bar, as on the Vita
+                        Image(systemName: "house.fill")
+                            .font(.system(size: space.len(20), weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: space.len(32), height: barHeight)
+                            .offset(x: centerX - space.len(16), y: 0)
+                        // Recent games: small glossy circles just right of HOME
+                        HStack(spacing: space.len(8)) {
+                            ForEach(recent.prefix(4), id: \.id) { app in
+                                Group {
+                                    if let icon = app.icon {
+                                        Image(uiImage: icon).resizable().scaledToFill()
+                                    } else {
+                                        Color.gray
+                                    }
+                                }
+                                .frame(width: space.len(22), height: space.len(22))
+                                .clipShape(Circle())
+                                .overlay(Circle().strokeBorder(.white.opacity(0.85), lineWidth: 1))
                             }
                         }
-                        .frame(width: space.len(22), height: space.len(22))
-                        .clipShape(Circle())
-                        .overlay(Circle().strokeBorder(.white.opacity(0.8), lineWidth: 1))
+                        .frame(height: space.len(22))
+                        .offset(x: centerX + space.len(26), y: (barHeight - space.len(22)) / 2)
+                        // Clock and glossy battery at the right; the bubble in the corner pushes them clear
+                        HStack(spacing: space.len(8)) {
+                            Spacer(minLength: 0)
+                            clock(context.date)
+                            VitaBatteryView(space: space)
+                        }
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: barHeight)
+                        .padding(.trailing, space.len(max(space.inset, 0) + (openNotices != nil ? 94 : 20)))
                     }
-                    if !music.nowPlaying.isEmpty && (UserDefaults.standard.object(forKey: "v3k.musicEnabled") as? Bool ?? true) {
-                        Label(music.nowPlaying, systemImage: "music.note")
-                            .font(VitaFont.font(space.len(15)))
-                            .lineLimit(1)
-                            .opacity(0.8)
-                            .padding(.leading, space.len(8))
-                    }
-                    Spacer(minLength: space.len(8))
-                    Image(systemName: "wifi").font(.system(size: space.len(16), weight: .semibold))
-                    clock(context.date)
-                    battery
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
-                .foregroundStyle(.white)
-                .padding(.leading, space.len(max(space.inset, 0) + 40))
-                // Clear of the big bubble (and the dog-ear) in the corner and of the phone's rounded corner
-                .padding(.trailing, space.len(max(space.inset, 0) + (openNotices != nil ? 150 : 58)))
-                .frame(height: space.len(buttons.isEmpty ? 32 : 48))
-                .frame(maxWidth: .infinity)
-                .background(theme.barColor?.opacity(0.9) ?? Color.black.opacity(0.88))
             }
             if let openNotices {
                 bubble(openNotices)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .topTrailing)
     }
 
-    /// The big glossy notification bubble, half off the top of the screen
+    /// The big glossy notification bubble, half off the top of the screen at the right corner
     private func bubble(_ open: @escaping () -> Void) -> some View {
-        let d = space.len(76)
+        let d = space.len(68)
         return Button(action: open) {
             ZStack {
                 Circle().fill(LinearGradient(colors: notices > 0
                                              ? [Color(red: 1, green: 0.78, blue: 0.3), Color(red: 0.95, green: 0.42, blue: 0.08)]
-                                             : [Color(red: 0.4, green: 0.82, blue: 1), Color(red: 0.04, green: 0.42, blue: 0.86)],
+                                             : [Color(red: 0.62, green: 0.78, blue: 0.98), Color(red: 0.25, green: 0.48, blue: 0.86)],
                                              startPoint: .top, endPoint: .bottom))
                 VitaGloss(d: d)
                 if notices > 0 {
-                    Text("\(notices)").font(VitaFont.font(space.len(22), bold: true)).foregroundStyle(.white)
+                    Text("\(notices)").font(VitaFont.font(space.len(20), bold: true)).foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.4), radius: 2)
-                        .offset(y: d * 0.2)
+                        .offset(y: d * 0.11)
                 } else {
-                    Image(systemName: "bell.fill").font(.system(size: space.len(20))).foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.35), radius: 2).offset(y: d * 0.2)
+                    Image(systemName: "bell.fill").font(.system(size: space.len(18))).foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.35), radius: 2).offset(y: d * 0.11)
                 }
             }
             .frame(width: d, height: d)
             .clipShape(Circle())
-            .overlay(Circle().strokeBorder(LinearGradient(colors: [.white.opacity(0.95), .white.opacity(0.35)], startPoint: .top, endPoint: .bottom), lineWidth: 2))
+            .overlay(Circle().strokeBorder(LinearGradient(colors: [.white.opacity(0.95), .white.opacity(0.35)],
+                                                          startPoint: .top, endPoint: .bottom), lineWidth: 2))
             .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
         }
         .buttonStyle(.plain)
-        .offset(x: -space.len(max(space.inset, 0) + 70), y: -space.len(28))
+        .offset(x: -space.len(max(space.inset, 0) + 4), y: -space.len(9))
         .contextMenu {
             // A way out that doesn't depend on any other control
             Button { UserDefaults.standard.set(false, forKey: "v3k.vitaHome") } label: {
@@ -1984,118 +2216,298 @@ struct VitaInfoBar: View {
 
     /// The time with a small AM/PM, as on the Vita
     private func clock(_ date: Date) -> some View {
-        let twelve = (DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? "").contains("a")
-        let formatter = DateFormatter()
-        formatter.dateFormat = twelve ? "h:mm" : "HH:mm"
-        return HStack(alignment: .firstTextBaseline, spacing: space.len(3)) {
-            Text(formatter.string(from: date)).font(VitaFont.font(space.len(22))).monospacedDigit()
-            if twelve {
-                Text(Calendar.current.component(.hour, from: date) < 12 ? "AM" : "PM").font(VitaFont.font(space.len(11)))
-            }
-        }
-    }
-
-    private var battery: some View {
-        UIDevice.current.isBatteryMonitoringEnabled = true
-        let raw = UIDevice.current.batteryLevel
-        let level = raw < 0 ? 1 : CGFloat(raw)
-        let charging = UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full
-        let tint = !charging && level < 0.15 ? Color(red: 0.95, green: 0.25, blue: 0.2) : Color(red: 0.35, green: 0.9, blue: 0.35)
-        return HStack(spacing: space.len(1.5)) {
-            ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: space.len(3)).strokeBorder(.white.opacity(0.9), lineWidth: 1.2)
-                RoundedRectangle(cornerRadius: space.len(1.5)).fill(tint)
-                    .frame(width: max(space.len(23) * level, 2), height: space.len(8))
-                    .padding(.leading, space.len(2.5))
-            }
-            .frame(width: space.len(29), height: space.len(14))
-            RoundedRectangle(cornerRadius: 1).fill(.white.opacity(0.9)).frame(width: space.len(2.5), height: space.len(6))
+        let hour24 = Calendar.current.component(.hour, from: date)
+        let hour = hour24 % 12 == 0 ? 12 : hour24 % 12
+        let minute = Calendar.current.component(.minute, from: date)
+        let period = hour24 < 12 ? "AM" : "PM"
+        return HStack(alignment: .firstTextBaseline, spacing: space.len(2.5)) {
+            Text(String(format: "%d:%02d", hour, minute))
+                .font(VitaFont.font(space.len(22)))
+                .monospacedDigit()
+            Text(period)
+                .font(VitaFont.font(space.len(11)))
         }
     }
 }
 
-// MARK: - Start screen
+// MARK: - Start screen (lock screen)
 
-/// The start screen: the picture in a rounded white frame, with the clock and date in the corner
-struct VitaStartScreen: View {
+enum VitaLockLayout {
+    /// The inset sheet of the start screen, in points
+    static func page(_ space: VitaSpace) -> CGRect {
+        let side = space.len(max(space.inset, 0) + 35)
+        let top = space.len(64)
+        let bottom = space.len(36)
+        return CGRect(x: side, y: top,
+                      width: max(space.size.width - side * 2, 1),
+                      height: max(space.size.height - top - bottom, 1))
+    }
+}
+
+/// The start screen wallpaper: near-black gloss with a broad studio light sweeping in from the top
+/// right, a soft lift along the bottom, and the giant faint PlayStation symbols in the corner.
+struct VitaLockWallpaper: View {
     let space: VitaSpace
-    let theme: VitaTheme
-
-    private var picture: UIImage? {
-        if let path = theme.startImage, let image = VitaFirmware.image(atPath: path) { return image }
-        return VitaFirmware.lockScreen
-    }
-
-    private static var twelveHour: Bool {
-        (DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? "").contains("a")
-    }
-
-    static func time(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = twelveHour ? "h:mm" : "HH:mm"
-        return formatter.string(from: date)
-    }
-
-    static func period(_ date: Date) -> String? {
-        twelveHour ? (Calendar.current.component(.hour, from: date) < 12 ? "AM" : "PM") : nil
-    }
 
     var body: some View {
+        Canvas(opaque: true) { context, size in
+            draw(&context, size: size)
+        }
+        .ignoresSafeArea()
+    }
+
+    private func draw(_ context: inout GraphicsContext, size: CGSize) {
+        let w = max(size.width, 1), h = max(size.height, 1)
+        let rect = CGRect(origin: .zero, size: size)
+        context.fill(Path(rect), with: .color(Color(red: 0.043, green: 0.043, blue: 0.047)))
+        context.fill(Path(rect), with: .radialGradient(
+            Gradient(stops: [
+                .init(color: Color.white.opacity(0.86), location: 0.0),
+                .init(color: Color.white.opacity(0.72), location: 0.16),
+                .init(color: Color.white.opacity(0.33), location: 0.33),
+                .init(color: Color.white.opacity(0.19), location: 0.52),
+                .init(color: Color.white.opacity(0.05), location: 0.75),
+                .init(color: .clear, location: 1.0),
+            ]),
+            center: CGPoint(x: w, y: h * 0.02), startRadius: 0, endRadius: 1.04 * max(w, h)))
+
+        // The bottom lifts gently out of black
+        context.fill(Path(CGRect(x: 0, y: h * 0.72, width: w, height: h * 0.28)), with: .linearGradient(
+            Gradient(stops: [
+                .init(color: .clear, location: 0.0),
+                .init(color: Color.white.opacity(0.035), location: 0.35),
+                .init(color: Color.white.opacity(0.16), location: 1.0),
+            ]),
+            startPoint: CGPoint(x: w / 2, y: h * 0.72), endPoint: CGPoint(x: w / 2, y: h)))
+
+        drawWatermark(&context, size: size)
+    }
+
+    /// The row of outlined PlayStation symbols along the bottom right, part of the wallpaper: the
+    /// peeled page shows them too, the blue underlay covers them when peeled.
+    private func drawWatermark(_ context: inout GraphicsContext, size: CGSize) {
+        let s = space.s
+        let cy = size.height - space.len(48)
+        let centers: [CGFloat] = [554, 672, 790, 908]
+        let ink = Color.white.opacity(0.10)
+        let stroke = StrokeStyle(lineWidth: 9.5 * s, lineCap: .round, lineJoin: .round)
+        func center(_ cx: CGFloat) -> CGPoint {
+            CGPoint(x: size.width - space.len(960 - cx), y: cy)
+        }
+        // Triangle
+        let t = center(centers[0])
+        let triangle = PeelGeometry.roundedPolygon([
+            CGPoint(x: t.x, y: t.y - 41 * s),
+            CGPoint(x: t.x - 45 * s, y: t.y + 37 * s),
+            CGPoint(x: t.x + 45 * s, y: t.y + 37 * s),
+        ], radius: 7 * s)
+        context.stroke(triangle, with: .color(ink), style: stroke)
+        // Circle
+        let c = center(centers[1])
+        context.stroke(Path(ellipseIn: CGRect(x: c.x - 43 * s, y: c.y - 43 * s, width: 86 * s, height: 86 * s)),
+                       with: .color(ink), style: stroke)
+        // Cross
+        let x = center(centers[2])
+        var cross = Path()
+        cross.move(to: CGPoint(x: x.x - 32 * s, y: x.y - 32 * s))
+        cross.addLine(to: CGPoint(x: x.x + 32 * s, y: x.y + 32 * s))
+        cross.move(to: CGPoint(x: x.x + 32 * s, y: x.y - 32 * s))
+        cross.addLine(to: CGPoint(x: x.x - 32 * s, y: x.y + 32 * s))
+        context.stroke(cross, with: .color(ink), style: StrokeStyle(lineWidth: 12 * s, lineCap: .round))
+        // Square
+        let q = center(centers[3])
+        let square = Path(roundedRect: CGRect(x: q.x - 42 * s, y: q.y - 42 * s, width: 84 * s, height: 84 * s),
+                          cornerRadius: 3 * s)
+        context.stroke(square, with: .color(ink), style: stroke)
+    }
+}
+
+/// The glossy cobalt back of the start screen page, uncovered as the dog-ear peels away
+struct VitaPageUnderlay: View {
+    let space: VitaSpace
+
+    var body: some View {
+        Canvas(opaque: true) { context, size in
+            let w = max(size.width, 1), h = max(size.height, 1)
+            let rect = CGRect(origin: .zero, size: size)
+            context.fill(Path(rect), with: .color(Color(red: 0.063, green: 0.192, blue: 0.561)))
+            context.fill(Path(rect), with: .radialGradient(
+                Gradient(stops: [
+                    .init(color: Color(red: 0.44, green: 0.74, blue: 0.94).opacity(0.96), location: 0.0),
+                    .init(color: Color(red: 0.37, green: 0.69, blue: 0.92).opacity(0.90), location: 0.18),
+                    .init(color: Color(red: 0.20, green: 0.46, blue: 0.80).opacity(0.78), location: 0.44),
+                    .init(color: Color(red: 0.11, green: 0.28, blue: 0.66).opacity(0.50), location: 0.72),
+                    .init(color: .clear, location: 1.0),
+                ]),
+                center: CGPoint(x: w * 0.42, y: h * 0.48), startRadius: 0, endRadius: max(w, h) * 0.68))
+            context.fill(Path(rect), with: .radialGradient(
+                Gradient(stops: [
+                    .init(color: .clear, location: 0.55),
+                    .init(color: Color(red: 0.025, green: 0.085, blue: 0.31).opacity(0.72), location: 1.0),
+                ]),
+                center: CGPoint(x: w * 0.46, y: h * 0.5), startRadius: 0, endRadius: max(w, h) * 0.78))
+            // Subtle glossy inner rim
+            let inset: CGFloat = max(space.len(1.2), 0.8)
+            let border = Path(roundedRect: rect.insetBy(dx: inset, dy: inset),
+                              cornerRadius: max(space.len(18) - inset, 0))
+            context.stroke(border, with: .linearGradient(
+                Gradient(colors: [Color.white.opacity(0.30), Color.white.opacity(0.04), Color.white.opacity(0.16)]),
+                startPoint: .zero, endPoint: CGPoint(x: w, y: h)), lineWidth: inset * 1.4)
+        }
+    }
+}
+
+/// The small blue PS mark in the bottom-right corner of the start screen. It sits above the page
+/// and its blue back, so it stays put while the page peels away.
+struct VitaPSLogo: View {
+    var body: some View {
+        Canvas { context, size in
+            let w = max(size.width, 1), h = max(size.height, 1)
+            func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * w, y: y * h) }
+            var top = Path()
+            top.move(to: p(0.18, 0.34))
+            top.addCurve(to: p(0.92, 0.02), control1: p(0.38, 0.12), control2: p(0.70, 0.04))
+            top.addCurve(to: p(0.46, 0.47), control1: p(0.86, 0.24), control2: p(0.70, 0.40))
+            top.addCurve(to: p(0.18, 0.34), control1: p(0.32, 0.52), control2: p(0.22, 0.46))
+            top.closeSubpath()
+            var bottom = Path()
+            bottom.move(to: p(0.14, 0.98))
+            bottom.addCurve(to: p(0.52, 0.48), control1: p(0.02, 0.76), control2: p(0.22, 0.48))
+            bottom.addCurve(to: p(0.42, 0.84), control1: p(0.64, 0.54), control2: p(0.58, 0.70))
+            bottom.addCurve(to: p(0.14, 0.98), control1: p(0.31, 0.93), control2: p(0.21, 0.96))
+            bottom.closeSubpath()
+            let light = Color(red: 0.42, green: 0.72, blue: 0.94)
+            let deep = Color(red: 0.16, green: 0.42, blue: 0.79)
+            context.fill(top, with: .linearGradient(Gradient(colors: [light, deep]),
+                                                    startPoint: p(0.2, 0), endPoint: p(0.9, 0.5)))
+            context.fill(bottom, with: .linearGradient(Gradient(colors: [light, deep]),
+                                                       startPoint: p(0.5, 0.45), endPoint: p(0.1, 1.0)))
+        }
+    }
+}
+
+struct VitaLockLogo: View {
+    let space: VitaSpace
+    let page: CGRect
+
+    var body: some View {
+        VitaPSLogo()
+            .frame(width: space.len(32), height: space.len(39))
+            .shadow(color: Color(red: 0.20, green: 0.52, blue: 0.92).opacity(0.45), radius: space.len(5))
+            .offset(x: page.maxX - space.len(26.5), y: page.maxY - space.len(30))
+            .allowsHitTesting(false)
+    }
+}
+
+/// The start screen's black information bar: just the 12-hour clock and the glossy battery
+struct VitaLockBar: View {
+    let space: VitaSpace
+
+    var body: some View {
+        ZStack {
+            Color.black
+            TimelineView(.everyMinute) { context in
+                HStack(alignment: .center, spacing: space.len(8)) {
+                    Spacer(minLength: 0)
+                    clock(context.date)
+                    VitaBatteryView(space: space)
+                }
+                .padding(.trailing, space.len(max(space.inset, 0) + 16))
+                .frame(width: space.size.width, height: space.len(32))
+            }
+        }
+        .frame(width: space.size.width, height: space.len(32))
+    }
+
+    private func clock(_ date: Date) -> some View {
+        let calendar = Calendar.current
+        let hour24 = calendar.component(.hour, from: date)
+        let hour = hour24 % 12 == 0 ? 12 : hour24 % 12
+        let minute = calendar.component(.minute, from: date)
+        let period = hour24 < 12 ? "AM" : "PM"
+        return HStack(alignment: .firstTextBaseline, spacing: space.len(2)) {
+            Text(String(format: "%d:%02d", hour, minute))
+                .font(.system(size: space.len(22), weight: .regular).monospacedDigit())
+            Text(period)
+                .font(.system(size: space.len(11), weight: .medium))
+        }
+        .foregroundStyle(.white)
+    }
+}
+
+/// The start (lock) screen: the near-black studio wallpaper, the sheet with the huge clock that
+/// peels away from its dog-eared top-right corner to show the glossy cobalt blue back, the PS mark
+/// in the corner and the opaque black bar.
+struct VitaLockScreen: View {
+    let space: VitaSpace
+    let onPeeled: () -> Void
+
+    var body: some View {
+        let page = VitaLockLayout.page(space)
         ZStack(alignment: .topLeading) {
-            Group {
-                if let picture {
-                    Image(uiImage: picture).resizable().scaledToFill()
-                } else {
-                    VitaDefaultBackground()
-                }
+            VitaLockWallpaper(space: space)
+            Peelable(page: page, cornerRadius: space.len(18),
+                     fold: CGSize(width: space.len(100), height: space.len(90)), outline: true,
+                     onPeeled: onPeeled) {
+                VitaPageUnderlay(space: space)
+            } content: {
+                VitaStartScreen(space: space, page: page)
             }
-            .frame(width: space.size.width, height: space.size.height)
-            .clipped()
-
-            // The frame of the start screen: 32 px in from the edges below the information bar, 20 px corners
-            RoundedRectangle(cornerRadius: space.len(20), style: .continuous)
-                .strokeBorder(.white, lineWidth: max(space.len(2), 1))
-                .frame(width: space.len(960 - 64), height: space.size.height - space.len(32) - space.len(64))
-                .offset(x: space.x(32), y: space.len(32 + 32))
-
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                let rightAligned = theme.dateLayout == 2
-                let top = theme.dateLayout == 1
-                // Vita3K's start screen: date 186 px and clock 146 px above the bottom (468 / 426 at the top)
-                let dateY: CGFloat = top ? 544 - 468 : 544 - 186
-                let clockY: CGFloat = top ? 544 - 426 : 544 - 146
-                ZStack(alignment: rightAligned ? .topTrailing : .topLeading) {
-                    Text(context.date, format: .dateTime.weekday(.wide).month(.wide).day())
-                        .font(VitaFont.font(space.len(30)))
-                        .offset(x: rightAligned ? -space.len(max(space.inset, 0) + 50) : space.x(60), y: space.len(dateY))
-                    HStack(alignment: .firstTextBaseline, spacing: space.len(6)) {
-                        Text(Self.time(context.date))
-                            .font(VitaFont.font(space.len(100)))
-                            .monospacedDigit()
-                        if let period = Self.period(context.date) {
-                            Text(period).font(VitaFont.font(space.len(34)))
-                        }
-                    }
-                        .offset(x: rightAligned ? -space.len(max(space.inset, 0) + 50) : space.x(80), y: space.len(clockY - 12))
-                }
-                .foregroundStyle(theme.dateColor)
-                .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
-                .frame(width: space.size.width, height: space.size.height, alignment: rightAligned ? .topTrailing : .topLeading)
-            }
-
-            // A hint for anyone who has never held a Vita: in the corner away from the clock
-            Label("Drag the corner, or tap it, to start", systemImage: "arrow.down.left")
-                .font(VitaFont.font(space.len(16)))
-                .foregroundStyle(theme.dateColor.opacity(0.85))
-                .shadow(color: .black.opacity(0.4), radius: 2)
-                .padding(.horizontal, space.len(max(space.inset, 0) + 60))
-                .frame(width: space.size.width, alignment: theme.dateLayout == 2 ? .leading : .trailing)
-                .offset(y: space.len(32 + 32 + 22))
-
-            VitaInfoBar(space: space, theme: theme)
+            VitaLockLogo(space: space, page: page)
+            VitaLockBar(space: space)
         }
         .frame(width: space.size.width, height: space.size.height)
         .background(Color.black)
+    }
+}
+
+/// The start screen sheet's content: the date and the large thin 12-hour clock, nothing else (the
+/// wallpaper and the paper belong to the lock screen around it)
+struct VitaStartScreen: View {
+    let space: VitaSpace
+    let page: CGRect
+
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale.current
+        formatter.dateFormat = "MMMM d (EEEE)"
+        return formatter
+    }()
+
+    var body: some View {
+        TimelineView(.everyMinute) { context in
+            let date = context.date
+            let calendar = Calendar.current
+            let hour24 = calendar.component(.hour, from: date)
+            let hour = hour24 % 12 == 0 ? 12 : hour24 % 12
+            let hourText = "\(hour)"
+            let minute = calendar.component(.minute, from: date)
+            let period = hour24 < 12 ? "AM" : "PM"
+            let rawDate = Self.dateFormatter.string(from: date)
+            let dateText = String(rawDate.prefix(1)).uppercased() + String(rawDate.dropFirst())
+            ZStack(alignment: .topLeading) {
+                Text(dateText)
+                    .font(.system(size: space.len(31), weight: .regular))
+                    .offset(x: page.minX + space.len(29), y: page.maxY - space.len(159))
+                HStack(alignment: .firstTextBaseline, spacing: space.len(24)) {
+                    // A hidden tens digit keeps the clock digits starting at the same place for
+                    // single-digit hours, as on the Vita
+                    HStack(spacing: 0) {
+                        if hourText.count == 1 {
+                            Text("0").opacity(0)
+                        }
+                        Text(hourText + String(format: ":%02d", minute))
+                    }
+                    .font(.system(size: space.len(137), weight: .thin).monospacedDigit())
+                    Text(period)
+                        .font(.system(size: space.len(60), weight: .regular))
+                }
+                .offset(x: page.minX + space.len(29), y: page.maxY - space.len(147))
+            }
+            .foregroundStyle(.white)
+            .frame(width: space.size.width, height: space.size.height, alignment: .topLeading)
+        }
+        .allowsHitTesting(false)
     }
 }
 
@@ -3073,13 +3485,25 @@ private struct ClearNavigationBackground: ViewModifier {
     }
 }
 
-/// iOS 16: pages stacked top to bottom, one on screen, turned by a vertical swipe
+/// Pages stacked top to bottom, one on screen, turned by a vertical swipe. `motion` receives the
+/// normalised vertical drag (-1...1) so the page's bubbles can lean into the gesture.
 private struct VitaVerticalPager<Content: View>: View {
     @Binding var page: Int
     let count: Int
     let height: CGFloat
+    @Binding var motion: CGFloat
     @ViewBuilder let content: () -> Content
-    @GestureState private var drag: CGFloat = 0
+    @State private var drag: CGFloat = 0
+    @State private var dragging = false
+
+    init(page: Binding<Int>, count: Int, height: CGFloat, motion: Binding<CGFloat> = .constant(0),
+         @ViewBuilder content: @escaping () -> Content) {
+        self._page = page
+        self.count = count
+        self.height = height
+        self._motion = motion
+        self.content = content
+    }
 
     var body: some View {
         VStack(spacing: 0) { content() }
@@ -3089,14 +3513,24 @@ private struct VitaVerticalPager<Content: View>: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 20)
-                    .updating($drag) { value, state, _ in
+                    .onChanged { value in
                         // Only vertical swipes turn the page; a little give at the first and last page
                         guard abs(value.translation.height) > abs(value.translation.width) else { return }
-                        let atEdge = (page == 0 && value.translation.height > 0) || (page == count - 1 && value.translation.height < 0)
-                        state = atEdge ? value.translation.height / 4 : value.translation.height
+                        dragging = true
+                        let atEdge = (page == 0 && value.translation.height > 0)
+                            || (page == count - 1 && value.translation.height < 0)
+                        drag = atEdge ? value.translation.height / 4 : value.translation.height
+                        let span = max(height, 1)
+                        motion = max(-1, min(1, value.translation.height / span))
                     }
                     .onEnded { value in
-                        guard abs(value.translation.height) > abs(value.translation.width) else { return }
+                        let vertical = abs(value.translation.height) > abs(value.translation.width)
+                        dragging = false
+                        withAnimation(.easeOut(duration: 0.25)) {
+                            drag = 0
+                            motion = 0
+                        }
+                        guard vertical else { return }
                         let moved = value.predictedEndTranslation.height
                         withAnimation(.easeOut(duration: 0.25)) {
                             if moved < -height / 4, page < count - 1 { page += 1 }
@@ -3105,5 +3539,15 @@ private struct VitaVerticalPager<Content: View>: View {
                     }
             )
             .animation(.easeOut(duration: 0.25), value: page)
+            .onValueChange(of: count) { _, newCount in
+                if page >= newCount { page = max(newCount - 1, 0) }
+            }
+            // Control Center or a call can cancel the gesture without an onEnded: settle back
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                guard dragging else { return }
+                dragging = false
+                drag = 0
+                motion = 0
+            }
     }
 }

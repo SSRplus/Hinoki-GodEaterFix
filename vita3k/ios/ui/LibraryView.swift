@@ -74,8 +74,6 @@ enum Theme {
 struct LibraryView: View {
     @EnvironmentObject var model: LibraryModel
     @ObservedObject private var teardown = SwitchTeardown.shared
-    @ObservedObject private var music = MenuMusic.shared
-    @AppStorage("v3k.musicEnabled") private var musicEnabled = true
     @AppStorage("v3k.theme") private var themeName = AppTheme.vita.rawValue
     @AppStorage("v3k.librarySort") private var sortMode = "title"
     /// Starred games, kept at the top of the library (title IDs, comma-separated)
@@ -133,42 +131,14 @@ struct LibraryView: View {
     var body: some View {
         CompatNavigationStack {
             ZStack {
-                AnimatedBackground().ignoresSafeArea()
+                AppTheme.current.canvas.ignoresSafeArea()
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
-                        StatusBar(jitEnabled: model.jitEnabled, jitPreparing: model.jitPreparing, jitCanRequest: model.jitCanRequest, jitProgress: model.jitProgress, jitTarget: model.jitTarget, hasFirmware: model.hasFirmware, hasFonts: model.hasFonts)
-
-                        if !model.hasFirmware {
-                            FirmwareCallout { openImporter([.item]) }
-                        } else if !model.hasFonts {
-                            FontsCallout { openImporter([.item]) }
-                        }
-
-                        PowerNotice()
-
-                        if musicEnabled && !music.nowPlaying.isEmpty {
-                            NowPlayingChip(title: music.nowPlaying, style: music.styleName) { music.skip() }
-                        }
-
-                        let visibleGames = filteredApps
-                        if search.isEmpty, let last = visibleGames.lazy.filter({ $0.lastPlayed > 0 }).max(by: { $0.lastPlayed < $1.lastPlayed }) {
-                            let checkpoints = SaveStates.checkpoints(for: last)
-                            ContinuePlayingCard(app: last, checkpoint: checkpoints.first) {
-                                requestLaunch(last, stateSlot: checkpoints.first?.index)
-                            }
-                            .contextMenu { resumeActions(last, checkpoints: checkpoints) }
-                        }
-
-                        if !model.apps.isEmpty {
-                            Text(visibleGames.count == 1 ? "1 game" : "\(visibleGames.count) games")
-                                .font(.footnote.weight(.medium))
-                                .foregroundStyle(.white.opacity(0.5))
-                        }
-
                         if model.apps.isEmpty {
                             EmptyLibrary(importFiles: { openImporter([.item]) }, importFolder: { openImporter([.folder]) })
                         } else {
+                            let visibleGames = filteredApps
                             if systemFilter != .all || visibleGames.isEmpty {
                                 Button {
                                     systemFilter = .all
@@ -216,6 +186,7 @@ struct LibraryView: View {
                         }
                     }
                     .padding(.horizontal, 20)
+                    .padding(.top, 8)
                     .padding(.bottom, 40)
                 }
                 .refreshable { await MainActor.run { model.refresh() } }
@@ -294,8 +265,18 @@ struct LibraryView: View {
                                articBase: { showingArticEntry = true })
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showingSettings = true } label: {
-                        Image(systemName: "gearshape.fill").font(.title3)
+                    HStack(spacing: 16) {
+                        if !vitaHome {
+                            Button {
+                                withAnimation(.easeOut(duration: 0.2)) { vitaHome = true }
+                            } label: {
+                                Image(systemName: "gamecontroller.fill").font(.title3)
+                            }
+                            .accessibilityLabel("PS Vita home screen")
+                        }
+                        Button { showingSettings = true } label: {
+                            Image(systemName: "gearshape.fill").font(.title3)
+                        }
                     }
                 }
             }
@@ -522,22 +503,22 @@ struct GameCard: View {
     var favorite = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             ZStack {
-                RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Theme.card)
+                RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.06))
                 if let icon = app.icon {
                     Image(uiImage: icon)
                         .resizable()
                         .scaledToFill()
                 } else {
                     Image(systemName: "gamecontroller.fill")
-                        .font(.system(size: 44))
-                        .foregroundStyle(Theme.accentGradient)
+                        .font(.system(size: 42))
+                        .foregroundStyle(.white.opacity(0.55))
                 }
             }
             .aspectRatio(1, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(.white.opacity(0.08), lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(.white.opacity(0.08), lineWidth: 1))
             .overlay(alignment: .topTrailing) {
                 if favorite {
                     Image(systemName: "star.fill")
@@ -549,22 +530,11 @@ struct GameCard: View {
                         .accessibilityLabel("Favorite")
                 }
             }
-            .shadow(color: Theme.accent.opacity(0.25), radius: 14, y: 6)
 
             Text(app.title)
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(2)
                 .foregroundStyle(.white)
-            HStack(spacing: 6) {
-                Text(app.titleId).font(.caption2.monospaced())
-                if !app.version.isEmpty {
-                    Text("v\(app.version)").font(.caption2)
-                }
-            }
-            .foregroundStyle(.white.opacity(0.5))
-            if let compatibility = app.compatibility {
-                CompatibilityBadge(compatibility: compatibility)
-            }
         }
         .contentShape(Rectangle())
     }
