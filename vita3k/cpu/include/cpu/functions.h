@@ -128,7 +128,8 @@ std::size_t ios_jit_lend_size();
 void set_ios_fast_cpu(bool enabled);
 void set_ios_accurate_cpu(bool enabled);
 void set_ios_limit_jit_growth(bool enabled);
-void set_ios_first_jit_big(bool enabled);
+// Starts a new game session: its first guest thread (the main thread) gets the big JIT cache
+void reset_ios_jit_session();
 void set_ios_return_stack(bool enabled);
 // YIELD and WFE hints run so far (guest threads waiting in spin loops)
 uint64_t spin_hint_count();

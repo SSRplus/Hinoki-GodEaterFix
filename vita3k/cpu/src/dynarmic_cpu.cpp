@@ -930,11 +930,11 @@ void set_ios_limit_jit_growth(bool enabled) {
     ios_limit_jit_growth = enabled;
 }
 
-static std::atomic_bool ios_first_jit_big{ false };
-static std::atomic_bool ios_first_jit_big_taken{ false };
-void set_ios_first_jit_big(bool enabled) {
-    ios_first_jit_big = enabled;
-    ios_first_jit_big_taken = false;
+// One per game session: the first guest thread (the game's main thread) gets a big cache from
+// the start. Reset when the kernel starts a game (see reset_ios_jit_session).
+static std::atomic_bool ios_session_main_thread_assigned{ false };
+void reset_ios_jit_session() {
+    ios_session_main_thread_assigned = false;
 }
 
 uint64_t spin_hint_count() {
@@ -1037,10 +1037,13 @@ std::unique_ptr<Dynarmic::A32::Jit> DynarmicCPU::make_jit() {
 #if defined(__aarch64__)
         // A thread that fills 16 MiB after a few minutes moves to 64 MiB, but the move starts in an
         // empty cache and recompiles its hot blocks while the game waits (God Eater 2 Rage Burst: an
-        // 11 second freeze at about 4.5 minutes). For such a game give the first guest thread (its
-        // main thread) the big cache from the start, when one is in the prepared pool.
-        if (ios_first_jit_big.load(std::memory_order_relaxed) && ios_code_cache_available(IOS_BIG_CODE_CACHE_SIZE)
-            && !ios_first_jit_big_taken.exchange(true, std::memory_order_acq_rel))
+        // 11 second freeze at about 4.5 minutes). The first guest thread is the game's main thread:
+        // give it the big cache from the start for every game, when one is in the prepared pool, so
+        // no game pays for promoting its main thread mid-play (and the tiny/small caches stay free
+        // for worker threads).
+        if (!ios_session_main_thread_assigned.load(std::memory_order_relaxed)
+            && ios_code_cache_available(IOS_BIG_CODE_CACHE_SIZE)
+            && !ios_session_main_thread_assigned.exchange(true, std::memory_order_acq_rel))
             code_cache_size = IOS_BIG_CODE_CACHE_SIZE;
 #endif
     }
