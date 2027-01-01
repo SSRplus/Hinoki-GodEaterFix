@@ -509,7 +509,7 @@ struct VitaHomeView: View {
 
                 if let selected = openApp {
                     let app = model.apps.first { $0.id == selected.id } ?? selected
-                    Peelable(fold: space.len(44), onPeeled: {
+                    Peelable(fold: CGSize(width: space.len(44), height: space.len(44)), onPeeled: {
                         VitaSFX.shared.play(.returnHome)
                         openApp = nil
                     }) {
@@ -523,7 +523,7 @@ struct VitaHomeView: View {
 
 
                 if let kind = panel {
-                    Peelable(fold: space.len(44), onPeeled: {
+                    Peelable(fold: CGSize(width: space.len(44), height: space.len(44)), onPeeled: {
                         VitaSFX.shared.play(.returnHome)
                         panel = nil
                     }) {
