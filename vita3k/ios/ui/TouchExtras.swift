@@ -208,11 +208,6 @@ enum TouchTuning {
         CGFloat(defaults.object(forKey: "v3k.touchZoneTop") as? Double ?? 0)
     }
 
-    /// The layout editor moves each d-pad, face, Start and Select button on its own
-    static var separateButtons: Bool {
-        defaults.bool(forKey: "v3k.touchSeparateButtons")
-    }
-
     static func usesMouse(rightStick: Bool) -> Bool {
         switch mouseLook {
         case .off: false
@@ -869,6 +864,72 @@ struct TouchSpotPicker: View {
     }
 }
 
+// MARK: - Settings › Controls › Visible controls
+
+/// Settings › Controls › Visible controls (also in Edit layout › Show/hide and in-game touch settings):
+/// every button, stick, HOME, macro and the performance overlay can be turned on or off on its own.
+struct ControlVisibilityView: View {
+    @AppStorage(TouchVisibility.key) private var hiddenRaw = ""
+
+    private static let standard: [ControlGroup] = [
+        .home, .l, .r, .leftStick, .rightStick,
+        .dpadUp, .dpadDown, .dpadLeft, .dpadRight,
+        .triangle, .circle, .cross, .square, .select, .start,
+    ]
+    private static let pstv: [ControlGroup] = [.l2, .r2, .l3, .r3]
+    private static let macros: [ControlGroup] = ControlGroup.macros
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(Self.standard, id: \.rawValue) { group in
+                    row(group)
+                }
+            } header: {
+                Text("On-screen controls")
+            } footer: {
+                Text("Each button, stick and HOME is shown or hidden on its own. A hidden control leaves the screen completely: touches where it sat go to the game. Edit layout can still move, resize or turn it back on.")
+            }
+            Section {
+                ForEach(Self.pstv, id: \.rawValue) { group in
+                    row(group)
+                }
+            } header: {
+                Text("PS TV buttons")
+            } footer: {
+                Text("Shown only while a game runs in PS TV mode.")
+            }
+            Section {
+                ForEach(Self.macros, id: \.rawValue) { group in
+                    row(group)
+                }
+            } header: {
+                Text("Macro buttons")
+            } footer: {
+                Text("A macro you haven't set up never appears in a game.")
+            }
+            if !hidden.isEmpty {
+                Section {
+                    Button("Show all controls") {
+                        hiddenRaw = ""
+                        TouchVisibility.reset()
+                    }
+                }
+            }
+        }
+        .navigationTitle("Visible controls")
+    }
+
+    private var hidden: Set<String> { TouchVisibility.parse(hiddenRaw) }
+
+    private func row(_ group: ControlGroup) -> some View {
+        Toggle(group.displayName, isOn: Binding(get: { !hidden.contains(group.rawValue) }, set: { visible in
+            TouchVisibility.setHidden(!visible, for: group)
+            hiddenRaw = UserDefaults.standard.string(forKey: TouchVisibility.key) ?? ""
+        }))
+    }
+}
+
 // MARK: - Settings › Controls › Advanced touch
 
 struct AdvancedTouchView: View {
@@ -880,7 +941,6 @@ struct AdvancedTouchView: View {
     @AppStorage("v3k.touchDeadZoneSkip") private var deadZoneSkip = 0.0
     @AppStorage("v3k.touchZoneSplit") private var zoneSplit = 0.5
     @AppStorage("v3k.touchZoneTop") private var zoneTop = 0.0
-    @AppStorage("v3k.touchSeparateButtons") private var separateButtons = false
 
     var body: some View {
         Form {
@@ -895,6 +955,11 @@ struct AdvancedTouchView: View {
                         StickDeadZoneView()
                     } label: {
                         Label("Stick dead zones", systemImage: "dot.circle.and.hand.point.up.left.fill")
+                    }
+                    NavigationLink {
+                        ControlVisibilityView()
+                    } label: {
+                        Label("Visible controls", systemImage: "eye")
                     }
                 }
             }
@@ -950,11 +1015,6 @@ struct AdvancedTouchView: View {
                 Text("Where the left and right stick areas meet, and how much of the top of the screen still touches the game's touchscreen. Only with Sticks set to Screen halves.")
             }
             Section {
-                Toggle("Move buttons one by one", isOn: $separateButtons)
-            } footer: {
-                Text("Edit control layout moves and resizes each d-pad, face, Start and Select button on its own instead of as a group. Where you already moved a group, the buttons start from there.")
-            }
-            Section {
                 Button("Back to the defaults", role: .destructive) {
                     mouseLook = TouchTuning.MouseLook.off.rawValue
                     sensitivity = 1
@@ -962,7 +1022,6 @@ struct AdvancedTouchView: View {
                     deadZoneSkip = 0
                     zoneSplit = 0.5
                     zoneTop = 0
-                    separateButtons = false
                 }
             } footer: {
                 if inGame {

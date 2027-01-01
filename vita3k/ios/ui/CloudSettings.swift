@@ -33,7 +33,7 @@ enum CloudSettings {
         "v3k.theme", "v3k.trophyBanner", "v3k.tvMode", "v3k.update.autoCheck",
         "v3k.touchDeadZoneSkip", "v3k.touchHaptics", "v3k.touchHideWithController", "v3k.touchMouseAcceleration",
         "v3k.touchMouseLook", "v3k.touchMouseSensitivity", "v3k.touchOpacity", "v3k.touchReach", "v3k.touchScale",
-        "v3k.touchSeparateButtons", "v3k.touchStickDeadZone", "v3k.touchStickStyle", "v3k.touchZoneSplit", "v3k.touchZoneTop",
+        "v3k.touchHiddenControls", "v3k.touchStickDeadZone", "v3k.touchStickStyle", "v3k.touchZoneSplit", "v3k.touchZoneTop",
         "v3k.vitaHome", "v3k.vitaHome.lockScreen", "v3k.vitaHome.theme",
         "n3ds.controlStyle", "n3ds.controlsOpacity", "n3ds.controlsScale", "n3ds.coolDown", "n3ds.ffSpeed",
         "n3ds.floatingStick", "n3ds.haptics", "n3ds.hideWithController", "n3ds.motion", "n3ds.netNickname",

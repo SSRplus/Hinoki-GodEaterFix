@@ -631,6 +631,11 @@ struct TouchControlsSection: View {
                 Label("Macro buttons", systemImage: "square.stack.3d.up")
             }
             NavigationLink {
+                ControlVisibilityView()
+            } label: {
+                Label("Visible controls", systemImage: "eye")
+            }
+            NavigationLink {
                 AdvancedTouchView()
             } label: {
                 Label("Advanced touch", systemImage: "hand.draw")
@@ -709,7 +714,7 @@ struct TouchControlsSection: View {
             Text("Quick-state shortcuts, with a controller, in PS Vita and 3DS games: hold Select + L to save the quick state or Select + R to load it. Holding Select + Start opens the menu in both.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-            Text("Touch control changes apply the next time a game starts. In game, HOME (bottom left, where a Vita's PS button is) opens the quick menu: pause, screenshot, rear touchpad, hide or show the controls, edit the layout (drag and pinch to move and resize buttons), performance overlay and quit. With a controller, press Home/PS or hold Select + Start.")
+            Text("Touch control changes apply the next time a game starts. Every button, stick and HOME is independent: in game, HOME (bottom left, where a Vita's PS button is) opens the quick menu with pause, screenshot, rear touchpad, show/hide controls, edit layout (drag and pinch to move and resize each control on its own; Show/hide turns each one on or off), performance overlay and quit. With a controller, press Home/PS or hold Select + Start.")
         }
     }
 }

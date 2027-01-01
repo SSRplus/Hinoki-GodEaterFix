@@ -413,16 +413,88 @@ enum ControlGroup: String, CaseIterable {
     // The performance overlay: moved on its own, no longer carried along with L and R
     case hud
 
-    /// Moved one by one (shown in the editor instead of their cluster when that's on)
-    var isSingleButton: Bool {
-        switch self {
-        case .dpadUp, .dpadDown, .dpadLeft, .dpadRight, .triangle, .circle, .cross, .square, .select, .start: true
-        default: false
-        }
-    }
+    /// Every control the player can move, resize and show or hide on its own. The old cluster
+    /// cases (dpad, face, startSelect) stay in the enum so layouts saved before controls were
+    /// independent still decode and migrate, but they are no longer shown or edited.
+    static let independentGroups: [ControlGroup] = [
+        .l, .r, .dpadUp, .dpadDown, .dpadLeft, .dpadRight,
+        .triangle, .circle, .cross, .square, .select, .start,
+        .leftStick, .rightStick, .home, .l2, .r2, .l3, .r3,
+    ] + macros + [.hud]
 
     /// The cluster a single button belongs to
     var isCluster: Bool { self == .dpad || self == .face || self == .startSelect }
+
+    /// PS TV extra buttons (only shown in PS TV mode)
+    var isPSTV: Bool { self == .l2 || self == .r2 || self == .l3 || self == .r3 }
+
+    /// Name shown in the show/hide list
+    var displayName: String {
+        if let slot = ControlGroup.macroSlot(self) { return L("Macro") + " \(slot)" }
+        switch self {
+        case .l: return "L"
+        case .r: return "R"
+        case .dpad: return L("D-pad")
+        case .face: return L("Face buttons")
+        case .leftStick: return L("Left stick")
+        case .rightStick: return L("Right stick")
+        case .startSelect: return L("SELECT / START")
+        case .l2: return "L2"
+        case .r2: return "R2"
+        case .l3: return "L3"
+        case .r3: return "R3"
+        case .dpadUp: return L("D-pad up")
+        case .dpadDown: return L("D-pad down")
+        case .dpadLeft: return L("D-pad left")
+        case .dpadRight: return L("D-pad right")
+        case .triangle: return "△ " + L("Triangle")
+        case .circle: return "○ " + L("Circle")
+        case .cross: return "✕ " + L("Cross")
+        case .square: return "□ " + L("Square")
+        case .select: return "SELECT"
+        case .start: return "START"
+        case .home: return "HOME"
+        case .hud: return L("Performance overlay")
+        case .macro1, .macro2, .macro3, .macro4, .macro5, .macro6, .macro7, .macro8, .macro9, .macro10:
+            return L("Macro")
+        }
+    }
+}
+
+/// Which controls the player turned off (Settings › Controls › Visible controls, or the show/hide
+/// panel in Edit layout). Stored as the groups' raw values, so each control is independent.
+enum TouchVisibility {
+    static let key = "v3k.touchHiddenControls"
+
+    static func parse(_ raw: String) -> Set<String> {
+        Set(raw.split(separator: ",").map(String.init))
+    }
+
+    static func hiddenGroups() -> Set<String> {
+        if let raw = UserDefaults.standard.string(forKey: key) { return parse(raw) }
+        // (an early development build kept the list as an array)
+        return Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+    }
+
+    static func isHidden(_ group: ControlGroup) -> Bool {
+        hiddenGroups().contains(group.rawValue)
+    }
+
+    static func setHidden(_ hidden: Bool, for group: ControlGroup) {
+        var set = hiddenGroups()
+        if hidden { set.insert(group.rawValue) } else { set.remove(group.rawValue) }
+        if set.isEmpty {
+            UserDefaults.standard.removeObject(forKey: key)
+        } else {
+            UserDefaults.standard.set(set.sorted().joined(separator: ","), forKey: key)
+        }
+    }
+
+    static func reset() {
+        UserDefaults.standard.removeObject(forKey: key)
+    }
+
+    static var isCustomized: Bool { !hiddenGroups().isEmpty }
 }
 
 struct GroupPlacement: Codable, Equatable {
@@ -495,8 +567,56 @@ enum TouchLayout {
         UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix(key) && $0.contains(".game.") }
     }
 
+    /// Layouts saved when the d-pad, face buttons and SELECT/START moved only as clusters: split
+    /// each cluster placement into the individual buttons' placements once, preserving exactly
+    /// where every button sat (and its size). `frames` holds the default frames of the independent
+    /// controls in the same layout pass.
+    static func migrateClusterPlacementsOnce(portrait: Bool, area: CGRect,
+                                             frames: [ControlGroup: CGRect]) -> [String: GroupPlacement]? {
+        let defaults = UserDefaults.standard
+        var source = key(portrait: portrait)
+        if let id = VitaSession.titleId, defaults.data(forKey: gameKey(id, portrait: portrait)) != nil {
+            source = gameKey(id, portrait: portrait)
+        }
+        let flag = source + ".independentControls"
+        guard !defaults.bool(forKey: flag) else { return nil }
+        defaults.set(true, forKey: flag)
+        guard var placements = decode(source) else { return nil }
+        let clusters: [(ControlGroup, [ControlGroup])] = [
+            (.dpad, [.dpadUp, .dpadDown, .dpadLeft, .dpadRight]),
+            (.face, [.triangle, .circle, .cross, .square]),
+            (.startSelect, [.select, .start]),
+        ]
+        var changed = false
+        for (cluster, singles) in clusters {
+            guard let clusterPlacement = placements[cluster.rawValue], clusterPlacement != GroupPlacement() else { continue }
+            let memberFrames = singles.compactMap { group -> (ControlGroup, CGRect)? in
+                guard let frame = frames[group] else { return nil }
+                return (group, frame)
+            }
+            guard !memberFrames.isEmpty else { continue }
+            let box = memberFrames.dropFirst().reduce(memberFrames[0].1) { $0.union($1.1) }
+            let center = CGPoint(x: box.midX, y: box.midY)
+            for (single, frame) in memberFrames {
+                let existing = placements[single.rawValue] ?? GroupPlacement()
+                let spreadDX = (frame.midX - center.x) * (clusterPlacement.scale - 1) / max(area.width, 1)
+                let spreadDY = (frame.midY - center.y) * (clusterPlacement.scale - 1) / max(area.height, 1)
+                let combined = GroupPlacement(dx: clusterPlacement.dx + spreadDX + existing.dx,
+                                              dy: clusterPlacement.dy + spreadDY + existing.dy,
+                                              scale: clusterPlacement.scale * existing.scale)
+                placements[single.rawValue] = combined == GroupPlacement() ? nil : combined
+            }
+            placements[cluster.rawValue] = nil
+            changed = true
+        }
+        guard changed else { return nil }
+        if let data = try? JSONEncoder().encode(placements) { defaults.set(data, forKey: source) }
+        return placements
+    }
+
     static var isCustomized: Bool {
-        decode(key(portrait: false)).map { !$0.isEmpty } == true || decode(key(portrait: true)).map { !$0.isEmpty } == true || !gameKeys.isEmpty
+        decode(key(portrait: false)).map { !$0.isEmpty } == true || decode(key(portrait: true)).map { !$0.isEmpty } == true
+            || !gameKeys.isEmpty
     }
 
     static func resetAll() {
@@ -569,7 +689,6 @@ final class ControlsOverlayView: UIView {
     // Settings › Controls › Sticks and Touch reach
     private let stickStyle = StickStyle.current
     private let touchReach = TouchReach.current
-    private let separateButtons = TouchTuning.separateButtons
     private let zoneSplit = min(max(TouchTuning.zoneSplit, 0.25), 0.75)
     private let zoneTop = min(max(TouchTuning.zoneTop, 0), 0.6)
     private let pausedBanner = UIButton(type: .system)
@@ -577,6 +696,7 @@ final class ControlsOverlayView: UIView {
     private var toastGeneration = 0
     private var landscapePlacements = TouchLayout.load()
     private var portraitPlacements = TouchLayout.load(portrait: true)
+    private var hiddenControls = TouchVisibility.hiddenGroups()
     private var isPortrait: Bool { bounds.height > bounds.width }
     private var placements: [String: GroupPlacement] {
         get { isPortrait ? portraitPlacements : landscapePlacements }
@@ -1052,13 +1172,73 @@ final class ControlsOverlayView: UIView {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { forward(touches, phase: 3) }
 
     private func applyVisibility() {
-        let hidden = editor == nil && (controlsHidden || (hideWithController && controllerConnected))
-        controls.forEach { $0.isHidden = hidden }
-        pstvButtons.forEach { $0.isHidden = hidden || !pstvActive }
-        // HOME stays, faintly while the rest are hidden
-        home.isHidden = false
-        home.alpha = hidden ? min(opacity, 0.35) : opacity
-        if hidden { releaseAll() }
+        let hiddenAll = editor == nil && (controlsHidden || (hideWithController && controllerConnected))
+        let editing = editor != nil
+        for group in ControlGroup.independentGroups {
+            let userHidden = isControlHidden(group)
+            for view in views(of: group) {
+                if group == .hud {
+                    // The overlay keeps running; hiding it just stops drawing it
+                    view.alpha = userHidden ? (editing ? 0.35 : 0) : 0.92
+                    continue
+                }
+                if group.isPSTV {
+                    view.isHidden = editing ? !pstvActive : (hiddenAll || !pstvActive || userHidden)
+                } else if editing {
+                    view.isHidden = false
+                } else if group == .home {
+                    // HOME stays reachable while the controls are hidden globally, unless explicitly turned off
+                    view.isHidden = userHidden
+                } else {
+                    view.isHidden = hiddenAll || userHidden
+                }
+                if editing {
+                    view.alpha = userHidden ? min(opacity, 0.32) : opacity
+                } else if group == .home && hiddenAll && !userHidden {
+                    view.alpha = min(opacity, 0.35)
+                } else {
+                    view.alpha = opacity
+                }
+            }
+        }
+        if hiddenAll { releaseAll() }
+    }
+
+    /// Whether the player turned this control off (each control has its own switch)
+    func isControlHidden(_ group: ControlGroup) -> Bool {
+        hiddenControls.contains(group.rawValue)
+    }
+
+    /// Show or hide one control. Works while editing too: the control stays visible, dimmed, in
+    /// the editor so it can still be dragged, resized or turned back on.
+    func setControlHidden(_ hidden: Bool, for group: ControlGroup) {
+        if hidden { hiddenControls.insert(group.rawValue) } else { hiddenControls.remove(group.rawValue) }
+        TouchVisibility.setHidden(hidden, for: group)
+        applyVisibility()
+        setNeedsLayout()
+        layoutIfNeeded()
+        editor?.refresh()
+    }
+
+    func showAllControls() {
+        hiddenControls = []
+        TouchVisibility.reset()
+        applyVisibility()
+        setNeedsLayout()
+        layoutIfNeeded()
+        editor?.refresh()
+    }
+
+    /// Controls offered in the show/hide list for this game (macros that exist, PS TV buttons in
+    /// PS TV mode, the performance overlay when active)
+    var visibilityGroups: [ControlGroup] {
+        var groups: [ControlGroup] = [.home, .l, .r, .leftStick, .rightStick,
+                                      .dpadUp, .dpadDown, .dpadLeft, .dpadRight,
+                                      .triangle, .circle, .cross, .square, .select, .start]
+        if pstvActive { groups += [.l2, .r2, .l3, .r3] }
+        groups += ControlGroup.macros.filter { !views(of: $0).isEmpty }
+        if hud.active { groups.append(.hud) }
+        return groups
     }
 
     /// Every on-screen and macro press let go (buttons, sticks and macros, plus the pad state)
@@ -1345,7 +1525,13 @@ final class ControlsOverlayView: UIView {
     private func togglePerformanceOverlay() {
         let on = !hud.active
         UserDefaults.standard.set(on, forKey: "v3k.hud.enabled")
+        if on, hiddenControls.contains(ControlGroup.hud.rawValue) {
+            // Turning the overlay on from the game menu means the player wants to see it
+            hiddenControls.remove(ControlGroup.hud.rawValue)
+            TouchVisibility.setHidden(false, for: .hud)
+        }
         hud.setActive(on)
+        applyVisibility()
         setNeedsLayout()
     }
 
@@ -1397,13 +1583,13 @@ final class ControlsOverlayView: UIView {
         releaseAll()
         hiddenBeforeEditing = controlsHidden
         if controlsHidden { controlsHidden = false }
-        controls.forEach { $0.isHidden = false; $0.isUserInteractionEnabled = false }
-        pstvButtons.forEach { $0.isHidden = !pstvActive }
+        controls.forEach { $0.isUserInteractionEnabled = false }
         let newEditor = LayoutEditorView(overlay: self)
         newEditor.frame = bounds
         newEditor.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addSubview(newEditor)
         editor = newEditor
+        applyVisibility()
         setNeedsLayout()
         layoutIfNeeded()
         newEditor.refresh()
@@ -1421,6 +1607,7 @@ final class ControlsOverlayView: UIView {
         self.editor = nil
         controls.forEach { $0.isUserInteractionEnabled = true }
         controlsHidden = hiddenBeforeEditing
+        applyVisibility()
         setNeedsLayout()
     }
 
@@ -1473,15 +1660,17 @@ final class ControlsOverlayView: UIView {
         return macroButtons.firstIndex { $0.macro.slot == slot }
     }
 
-    /// Groups on screen now (PS TV buttons only in PS TV mode, macros only when set up; the sticks
-    /// can't be moved in screen-halves style)
+    /// Groups on screen now (PS TV buttons only in PS TV mode, macros only when set up). In the
+    /// editor every existing control is shown, including ones the player turned off (dimmed), so
+    /// they can be selected, moved, resized or turned back on.
     func isShown(_ group: ControlGroup) -> Bool {
+        if group.isCluster { return false }
         let members = views(of: group)
-        if members.isEmpty || members.allSatisfy(\.isHidden) { return false }
-        if stickStyle == .zones && (group == .leftStick || group == .rightStick) { return false }
-        // Advanced touch › move buttons one by one: the single buttons instead of their clusters
-        if group.isSingleButton && !separateButtons { return false }
-        if group.isCluster && separateButtons { return false }
+        if members.isEmpty { return false }
+        if group.isPSTV && !pstvActive { return false }
+        if group == .hud && !hud.active { return false }
+        if stickStyle == .zones && (group == .leftStick || group == .rightStick) && editor == nil { return false }
+        if editor == nil && members.allSatisfy(\.isHidden) { return false }
         return true
     }
 
@@ -1512,12 +1701,10 @@ final class ControlsOverlayView: UIView {
         layoutIfNeeded()
     }
 
-    /// Moves and scales each group from its default place, kept on screen
+    /// Moves and scales each control from its default place, kept on screen. Every control is
+    /// independent: the editor shows and saves one placement per button, stick or overlay.
     private func applyPlacements(in area: CGRect) {
-        for group in ControlGroup.allCases {
-            // single-button moves count only while Advanced touch › Move buttons one by one is on (off,
-            // the editor shows the groups and couldn't undo them)
-            if group.isSingleButton && !separateButtons { continue }
+        for group in ControlGroup.independentGroups {
             var placement = self.placement(of: group)
             guard placement != GroupPlacement() else { continue }
             // the performance overlay moves but keeps its size (its text doesn't scale)
@@ -1552,6 +1739,18 @@ final class ControlsOverlayView: UIView {
             }
             moved = moved.map { $0.offsetBy(dx: shiftX, dy: shiftY) }
             for (view, frame) in zip(members, moved) { view.frame = frame }
+        }
+    }
+
+    /// Splits layouts saved with the old cluster groups (d-pad, face, SELECT/START) into each
+    /// button's own placement once, so every control stays independent from now on.
+    private func migrateClusterPlacements(in area: CGRect) {
+        let members: [ControlGroup] = [.dpadUp, .dpadDown, .dpadLeft, .dpadRight,
+                                       .triangle, .circle, .cross, .square, .select, .start]
+        var frames: [ControlGroup: CGRect] = [:]
+        for group in members { frames[group] = frame(of: group) }
+        if let migrated = TouchLayout.migrateClusterPlacementsOnce(portrait: isPortrait, area: area, frames: frames) {
+            placements = migrated
         }
     }
 
@@ -1648,6 +1847,7 @@ final class ControlsOverlayView: UIView {
         }
 
         comfortNudge(unit: unit)
+        migrateClusterPlacements(in: area)
 
         if !hud.isHidden {
             let size = hud.sizeThatFits(bounds.size)
@@ -1759,6 +1959,7 @@ final class ControlsOverlayView: UIView {
             hudSize = size
         }
 
+        migrateClusterPlacements(in: controls)
         applyPlacements(in: controls)
         applyStickStyle(zones: stickZones(top: controls.minY + unit))
         if let editor { bringSubviewToFront(editor); editor.refresh() }
@@ -2086,6 +2287,7 @@ final class LayoutEditorView: UIView {
     private let bar = UIStackView()
     private let infoRow = UIStackView()
     private let actionRow = UIStackView()
+    private let visibilityButton = UIButton(type: .system)
     private let hint = UILabel()
     private var activeGroup: ControlGroup?
     private var dragTouch: UITouch?
@@ -2122,6 +2324,17 @@ final class LayoutEditorView: UIView {
         hint.font = .systemFont(ofSize: 13, weight: .medium)
         hint.textColor = UIColor.white.withAlphaComponent(0.9)
         hint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        var visibilityConfig = UIButton.Configuration.gray()
+        visibilityConfig.title = L("Show/hide")
+        visibilityConfig.image = UIImage(systemName: "chevron.up.chevron.down")
+        visibilityConfig.imagePlacement = .trailing
+        visibilityConfig.imagePadding = 3
+        visibilityConfig.titleLineBreakMode = .byTruncatingTail
+        visibilityConfig.cornerStyle = .capsule
+        visibilityConfig.buttonSize = .small
+        visibilityButton.configuration = visibilityConfig
+        visibilityButton.showsMenuAsPrimaryAction = true
+        visibilityButton.setContentCompressionResistancePriority(.init(500), for: .horizontal)
         let reset = makeButton("Reset", action: #selector(resetTapped), filled: false)
         let cancel = makeButton("Cancel", action: #selector(cancelTapped), filled: false)
         let done = makeButton("Done", action: #selector(doneTapped), filled: true)
@@ -2134,7 +2347,7 @@ final class LayoutEditorView: UIView {
         let gridButton = LayoutGrid.makeButton { [weak self] in self?.refresh() }
         gridButton.setContentCompressionResistancePriority(.init(500), for: .horizontal)
         [hint, gridButton, gameOnly].forEach { infoRow.addArrangedSubview($0) }
-        [reset, cancel, done].forEach { actionRow.addArrangedSubview($0) }
+        [visibilityButton, reset, cancel, done].forEach { actionRow.addArrangedSubview($0) }
         for row in [infoRow, actionRow] {
             row.axis = .horizontal
             row.spacing = 8
@@ -2155,9 +2368,37 @@ final class LayoutEditorView: UIView {
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
         addGestureRecognizer(pinch)
         pinchGesture = pinch
+        updateVisibilityMenu()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// The show/hide menu of the layout editor: one independent switch per control. Hidden controls
+    /// stay visible here, dimmed, so they can still be selected, moved, resized or turned back on.
+    private func updateVisibilityMenu() {
+        guard let overlay else {
+            visibilityButton.menu = nil
+            return
+        }
+        let groups = overlay.visibilityGroups
+        let hiddenCount = groups.filter { overlay.isControlHidden($0) }.count
+        let showAll = UIAction(title: L("Show all controls"), image: UIImage(systemName: "eye"),
+                               attributes: hiddenCount == 0 ? .disabled : []) { [weak self] _ in
+            self?.overlay?.showAllControls()
+            self?.updateVisibilityMenu()
+            self?.refresh()
+        }
+        let switches = groups.map { group -> UIAction in
+            let shown = !overlay.isControlHidden(group)
+            return UIAction(title: group.displayName, state: shown ? .on : .off) { [weak self] _ in
+                self?.overlay?.setControlHidden(shown, for: group)
+                self?.updateVisibilityMenu()
+                self?.refresh()
+            }
+        }
+        visibilityButton.menu = UIMenu(title: L("Visible controls"),
+                                       children: [showAll, UIMenu(options: .displayInline, children: switches)])
+    }
 
     private func makeButton(_ title: String, action: Selector, filled: Bool) -> UIButton {
         var config = filled ? UIButton.Configuration.filled() : UIButton.Configuration.gray()
